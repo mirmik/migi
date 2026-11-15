@@ -44,6 +44,32 @@ Startup fails if either verifier is missing or unusable. `apksigner` and
 `aapt2` are read through the otherwise read-only home tree, while only the Migi
 state directory remains writable.
 
+### Shared-file retention on Aurora, 2026-11-15
+
+The user service now defaults to 30 days (720 hours) for new shared files.
+While the service was stopped, all 43 existing file metadata records were
+updated to expire 30 days after their original upload timestamps, preserving
+IDs, content, and timestamp precision. This included one expired file that
+had not yet been purged. Authenticated file-list verification confirmed all
+43 records after restart; their expiry dates are December 8–15, 2026.
+
+Server SHA-256:
+`d6069b1999ae7ef7fc7e85a909728afb8a89ec762c6d2e8cdd3a6dfc72ef0376`.
+Rollback directory:
+`~/.local/state/migi/deploy-backups/file-ttl30-20261115T160620Z/`.
+It contains the previous executable, online backups of both databases,
+original file metadata, effective unit, source patch, and a manifest of old
+and new expiry timestamps. A binary rollback can preserve the extended file
+expiries; do not restore databases or shorten file retention for that rollback.
+
+Race tests, vet, build, systemd kit verification, health, running executable
+hash, and authenticated file-list checks passed. Startup reports
+`ttl=720h0m0s`; the service remained active with zero automatic restarts and
+the phone acknowledged its event cursor after reconnecting. The previous
+process again hit the tracked shutdown deadline (#2768). Source and binary
+vulnerability scans found three existing reachable issues in Go 1.26.10 and
+`golang.org/x/net` v0.60.0; remediation is tracked in Kanboard #3776.
+
 ### Notebook rollout on Aurora, 2026-10-16
 
 The existing user service was updated with the shared notebook. Its local LAN

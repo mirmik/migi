@@ -28,7 +28,7 @@ import (
 const (
 	defaultTransferMaxBytes   = int64(100 << 20)
 	defaultTransferTotalBytes = int64(1 << 30)
-	defaultTransferTTL        = 7 * 24 * time.Hour
+	defaultTransferTTL        = 30 * 24 * time.Hour
 	maxTransferNameBytes      = 255
 	maxTransferCount          = 512
 )

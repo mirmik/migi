@@ -182,7 +182,7 @@ Open `http://127.0.0.1:8788/admin/`. The relevant network values are independent
 | `-file-dir` | filesystem | Temporary shared-file storage and staging directory |
 | `-file-max-bytes` | bytes | Maximum accepted shared file (default 100 MiB) |
 | `-file-total-bytes` | bytes | Aggregate shared-file limit (default 1 GiB) |
-| `-file-ttl` | duration | Retention from upload time (default 7 days) |
+| `-file-ttl` | duration | Retention from upload time (default 30 days) |
 | `-media-dir` | filesystem | Private media catalog, saved-playlist metadata, directly uploaded content, and upload staging directory; origin content is not retained |
 | `-media-max-bytes` | bytes | Maximum accepted media object (default 256 MiB; artwork has an additional 8 MiB limit) |
 | `-media-total-bytes` | bytes | Aggregate directly uploaded playback-media limit (default 4 GiB) |
