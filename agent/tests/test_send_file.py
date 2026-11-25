@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 from contextlib import contextmanager
 from io import BytesIO
 import json
@@ -78,3 +79,28 @@ def test_upload_binary_and_failures(tmp_path):
     assert 'uploaded' not in json.loads(send({'path': 'test.bin'}, config))
     client.status, client.result = 201, {}
     assert 'error' in json.loads(send({'path': 'test.bin'}, config))
+
+def test_download_file_to_working_directory(tmp_path):
+    content = b'chunked binary' * 20000
+    file_id = 'b' * 32
+
+    class Client:
+        @contextmanager
+        def open(self, method, path):
+            assert (method, path) == ('GET', f'/v1/files/{file_id}/content')
+            headers = {'Content-Length': str(len(content)),
+                       'X-Content-SHA256': hashlib.sha256(content).hexdigest()}
+            response = BytesIO(content)
+            response.status = 200
+            response.getheader = headers.get
+            yield response
+
+    registry = ToolRegistry()
+    register_migi_tools(registry, Client())
+    download = registry.get_tools({})['migi_download_file']['func']
+    args = {'file_id': file_id, 'path': 'archive.bin'}
+    config = {'cwd': str(tmp_path)}
+    path = tmp_path / 'archive.bin'
+    assert json.loads(download(args, config)) == {'path': str(path), 'size': len(content)}
+    assert path.read_bytes() == content
+    assert 'error' in json.loads(download(args, config))

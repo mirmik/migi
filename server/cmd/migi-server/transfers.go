@@ -26,8 +26,8 @@ import (
 )
 
 const (
-	defaultTransferMaxBytes   = int64(100 << 20)
-	defaultTransferTotalBytes = int64(1 << 30)
+	defaultTransferMaxBytes   = int64(4 << 30)
+	defaultTransferTotalBytes = int64(16 << 30)
 	defaultTransferTTL        = 30 * 24 * time.Hour
 	maxTransferNameBytes      = 255
 	maxTransferCount          = 512
@@ -47,14 +47,16 @@ type transfer struct {
 }
 
 type transferStore struct {
-	thumbnails filepreview.Cache
-	mu         sync.Mutex
-	broker     *events.Broker
-	root       string
-	staging    string
-	maxBytes   int64
-	totalBytes int64
-	ttl        time.Duration
+	thumbnails   filepreview.Cache
+	mu           sync.Mutex
+	broker       *events.Broker
+	root         string
+	staging      string
+	maxBytes     int64
+	totalBytes   int64
+	pendingBytes int64
+	pendingFiles int
+	ttl          time.Duration
 }
 
 func newTransferStore(
@@ -412,36 +414,26 @@ func (s *transferStore) store(
 		return result, err
 	}
 	id := hex.EncodeToString(idBytes)
-	staged, err := os.OpenFile(filepath.Join(s.staging, id), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err := s.reserveUpload(declared); err != nil {
+		return result, err
+	}
+	stagedPath := filepath.Join(s.staging, id)
+	digest, err := stageUpload(stagedPath, body, declared)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pendingBytes -= declared
+	s.pendingFiles--
 	if err != nil {
 		return result, err
 	}
-	stagedPath := staged.Name()
 	defer os.Remove(stagedPath)
-	hash := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(staged, hash), io.LimitReader(body, declared+1))
-	closeErr := staged.Close()
-	if copyErr != nil {
-		return result, copyErr
-	}
-	if closeErr != nil {
-		return result, closeErr
-	}
-	if written != declared {
-		return result, fmt.Errorf("%w: received %d bytes, declared %d", errTransferLengthMismatch, written, declared)
-	}
-	if written > s.maxBytes {
-		return result, errTransferTooLarge
-	}
-	select {
-	case <-ctx.Done():
-		return result, context.Cause(ctx)
-	default:
+	if err := ctx.Err(); err != nil {
+		return result, err
 	}
 	now := time.Now().UTC()
 	result = transfer{
-		ID: id, Name: name, MIME: contentType, Size: written,
-		SHA256: hex.EncodeToString(hash.Sum(nil)), Source: normalizeTransferSource(source),
+		ID: id, Name: name, MIME: contentType, Size: declared,
+		SHA256: digest, Source: normalizeTransferSource(source),
 		CreatedAt: now, ExpiresAt: now.Add(s.ttl),
 	}
 	metadata, err := json.Marshal(result)
@@ -449,19 +441,6 @@ func (s *transferStore) store(
 		return transfer{}, err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	files, err := s.listLocked(now, true)
-	if err != nil {
-		return transfer{}, err
-	}
-	var used int64
-	for _, file := range files {
-		used += file.Size
-	}
-	if len(files) >= maxTransferCount || used+written > s.totalBytes {
-		return transfer{}, errTransferStorageFull
-	}
 	if err := os.Rename(stagedPath, s.blobPath(id)); err != nil {
 		return transfer{}, err
 	}
@@ -475,6 +454,46 @@ func (s *transferStore) store(
 		return transfer{}, err
 	}
 	return result, nil
+}
+
+func (s *transferStore) reserveUpload(size int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	files, err := s.listLocked(time.Now().UTC(), true)
+	if err != nil {
+		return err
+	}
+	if len(files)+s.pendingFiles >= maxTransferCount {
+		return errTransferStorageFull
+	}
+	available := s.totalBytes - s.pendingBytes
+	for _, file := range files {
+		available -= file.Size
+	}
+	if size > available {
+		return errTransferStorageFull
+	}
+	s.pendingBytes += size
+	s.pendingFiles++
+	return nil
+}
+
+func stageUpload(path string, body io.Reader, size int64) (string, error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", err
+	}
+	hash := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(file, hash), io.LimitReader(body, size+1))
+	closeErr := file.Close()
+	if copyErr == nil && written != size {
+		copyErr = fmt.Errorf("%w: received %d bytes, declared %d", errTransferLengthMismatch, written, size)
+	}
+	if err := errors.Join(copyErr, closeErr); err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func (s *transferStore) list(now time.Time) ([]transfer, error) {

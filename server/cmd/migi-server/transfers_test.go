@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -235,5 +237,41 @@ func TestFileUploadLimits(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized upload returned %d: %s", response.Code, response.Body.String())
+	}
+}
+
+func TestQuotaIncludesUnfinishedUploads(t *testing.T) {
+	store, err := newTransferStore(newTestBroker(t), t.TempDir(), 8, 8, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload := func(body io.Reader, size int64) error {
+		_, err := store.store(t.Context(), "test.bin", "application/octet-stream", "test", body, size)
+		return err
+	}
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	done := make(chan error, 1)
+	go func() {
+		defer reader.Close()
+		done <- upload(reader, 8)
+	}()
+	if _, err := writer.Write([]byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	// A nil reader would panic if a rejected upload tried to read the body.
+	if err := upload(nil, 1); !errors.Is(err, errTransferStorageFull) {
+		t.Fatalf("concurrent upload: %v", err)
+	}
+	writer.Close()
+	if err := <-done; !errors.Is(err, errTransferLengthMismatch) {
+		t.Fatalf("short upload: %v", err)
+	}
+	if err := upload(strings.NewReader("12345678"), 8); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if err := upload(nil, 1); !errors.Is(err, errTransferStorageFull) {
+		t.Fatalf("committed quota: %v", err)
 	}
 }

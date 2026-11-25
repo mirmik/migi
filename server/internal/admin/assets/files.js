@@ -1,5 +1,33 @@
 'use strict';
 (() => {
+  const form = document.querySelector('.file-upload');
+  form?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const file = form.elements.file.files[0];
+    const status = form.querySelector('[role="status"]');
+    const button = form.querySelector('button');
+    if (button.disabled || !file) return;
+    if (!file.size || file.size > Number(form.dataset.limit)) {
+      status.textContent = file.size ? 'File exceeds the size limit.' : 'File must not be empty.';
+      return;
+    }
+    button.disabled = true;
+    status.textContent = 'Uploading…';
+    try {
+      const url = new URL(form.action);
+      url.searchParams.set('name', file.name);
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {'X-CSRF-Token': form.elements.csrf_token.value, 'Content-Type': file.type || 'application/octet-stream'},
+        body: file,
+      });
+      if (!response.ok) throw new Error((await response.text()).trim() || response.statusText);
+      location.assign(response.url);
+    } catch (error) {
+      status.textContent = error.message;
+      button.disabled = false;
+    }
+  });
   const viewer = document.querySelector('#image-viewer');
   if (!viewer || typeof viewer.showModal !== 'function') return;
   const stage = document.querySelector('#image-stage');

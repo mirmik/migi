@@ -187,7 +187,7 @@ func loadAgentConfig(path string) (agentConfig, [sha256.Size]byte, error) {
 
 func noRedirectClient() *http.Client {
 	return &http.Client{
-		Timeout: 20 * time.Minute,
+		Timeout: 6 * time.Hour,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return errors.New("file endpoint redirects are not allowed")
 		},
@@ -244,6 +244,9 @@ func put(client *fileClient, base *url.URL, path, source, contentType string) er
 		return err
 	}
 	request.ContentLength = info.Size()
+	if info.Size() >= 1<<20 {
+		request.Header.Set("Expect", "100-continue")
+	}
 	request.Header.Set("Content-Type", contentType)
 	request.Header.Set("X-Migi-Filename", info.Name())
 	if source != "" {

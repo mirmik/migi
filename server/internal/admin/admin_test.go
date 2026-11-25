@@ -610,3 +610,29 @@ func newTestHandler(t *testing.T) (*Handler, *events.Broker) {
 	}
 	return handler, broker
 }
+
+func TestDirectBrowserUpload(t *testing.T) {
+	h, _ := newTestHandler(t)
+	exchange := &fakeFileExchange{max: 4}
+	h.config.Files = exchange
+	for _, test := range []struct {
+		token, body string
+		status      int
+	}{
+		{"wrong", "data", http.StatusForbidden},
+		{h.csrfToken, "large", http.StatusRequestEntityTooLarge},
+		{h.csrfToken, "data", http.StatusSeeOther},
+	} {
+		r := httptest.NewRequest("POST", "/admin/files?name="+url.QueryEscape("файл +.txt"), strings.NewReader(test.body))
+		r.Header.Set("X-CSRF-Token", test.token)
+		r.Header.Set("Content-Type", "text/plain")
+		w := httptest.NewRecorder()
+		h.Routes().ServeHTTP(w, r)
+		if w.Code != test.status {
+			t.Fatalf("status %d, want %d", w.Code, test.status)
+		}
+	}
+	if len(exchange.files) != 1 || exchange.files[0].Name != "файл +.txt" || exchange.files[0].Size != 4 {
+		t.Fatalf("uploads = %+v", exchange.files)
+	}
+}

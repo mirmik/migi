@@ -80,7 +80,7 @@ def register_migi_tools(registry, client):
             if not 200 <= response.status < 300:
                 raise RuntimeError(f'Migi HTTP {response.status}')
             if len(data) > 1 << 20:
-                raise ValueError('File/response exceeds 1 MiB; use local file tools for larger files')
+                raise ValueError('File/response exceeds 1 MiB; use migi_download_file to save large files')
             return data.decode('utf-8')
 
     def add(name, description, properties, required, call, *, with_config=False):
@@ -105,16 +105,28 @@ def register_migi_tools(registry, client):
     migi_script('_migi_transport', '_migi_transport.py')
     file_client = migi_script('_migi_file_cli', 'migi-file')
 
-    def send_file(args, config):
+    def local_file_path(args, config):
         if not isinstance(args['path'], str) or not args['path'].strip():
             raise ValueError('path must be a non-empty local file path')
-        mime = args.get('mime_type', '')
-        if not isinstance(mime, str) or any(c in mime for c in ('\r', '\n')):
-            raise ValueError('mime_type must be a MIME type without newlines')
         path = Path(args['path']).expanduser()
         if not path.is_absolute():
             path = Path(config.get('cwd', '.')) / path
-        shared = file_client.upload(client, str(path), source='migi-agent', mime_type=mime)
+        return str(path)
+
+    def download_file(args, config):
+        path = file_client.download(client, args['file_id'], output=local_file_path(args, config))
+        return json.dumps({'path': str(path), 'size': path.stat().st_size}, ensure_ascii=False)
+
+    add('migi_download_file', 'Download a shared Migi file to a new local path. Streams binary or text files to disk '
+        'and verifies their length and SHA-256. Relative paths use the agent working directory.',
+        {'file_id': {'type': 'string'}, 'path': {'type': 'string'}},
+        ['file_id', 'path'], download_file, with_config=True)
+
+    def send_file(args, config):
+        mime = args.get('mime_type', '')
+        if not isinstance(mime, str) or any(c in mime for c in ('\r', '\n')):
+            raise ValueError('mime_type must be a MIME type without newlines')
+        shared = file_client.upload(client, local_file_path(args, config), source='migi-agent', mime_type=mime)
         return json.dumps({'uploaded': True, **shared}, ensure_ascii=False)
 
     add('migi_send_file', 'Upload an existing local file to Migi Files, visible on paired phones and the web panel. '

@@ -44,7 +44,7 @@ an image over the file list. Click the image to toggle fit/actual size; close wi
 available. SVG and other active documents are not served by the preview route.
 On Android, **View** downloads and verifies the image before opening it inside
 Migi; pinch or double tap to zoom and drag to move. Large images are decoded
-at a bounded resolution. Viewer downloads use the same 100 MiB file limit.
+at a bounded resolution. Android file transfers and viewer downloads remain capped at 100 MiB.
 
 The web inbox uses a responsive list with the file name, size and actions
 kept together. **Details** reveals the MIME type, source, upload time and
@@ -180,8 +180,8 @@ Open `http://127.0.0.1:8788/admin/`. The relevant network values are independent
 | `-artifact-total-bytes` | bytes | Stop publication above this committed-storage limit |
 | `-apksigner`, `-aapt2` | filesystem | Pinned Android Build Tools; both enable release delivery |
 | `-file-dir` | filesystem | Temporary shared-file storage and staging directory |
-| `-file-max-bytes` | bytes | Maximum accepted shared file (default 100 MiB) |
-| `-file-total-bytes` | bytes | Aggregate shared-file limit (default 1 GiB) |
+| `-file-max-bytes` | bytes | Maximum accepted shared file (default 4 GiB) |
+| `-file-total-bytes` | bytes | Aggregate shared-file limit, including uploads in progress (default 16 GiB) |
 | `-file-ttl` | duration | Retention from upload time (default 30 days) |
 | `-media-dir` | filesystem | Private media catalog, saved-playlist metadata, directly uploaded content, and upload staging directory; origin content is not retained |
 | `-media-max-bytes` | bytes | Maximum accepted media object (default 256 MiB; artwork has an additional 8 MiB limit) |

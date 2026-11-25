@@ -169,7 +169,9 @@ and persists `prompt.json` in the service state directory. Changes apply at the
 next accepted turn in both new and existing threads; retries of an existing run
 never rewrite its prompt. The panel can restore the built-in instruction.
 
-## Sending generated files
+## Transferring files
+
+Use `migi_download_file({"file_id": "…", "path": "archive.zip"})` to stream a shared file to a new local path and verify its SHA-256.
 
 The agent can create a file with `write_file` or local commands and publish it with
 `migi_send_file({"path": "report.md"})`. Relative paths resolve from the same agent

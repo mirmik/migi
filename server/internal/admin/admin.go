@@ -103,6 +103,7 @@ type pageData struct {
 	PublisherTokens        []events.PublisherTokenInfo
 	Files                  []SharedFile
 	FilesEnabled           bool
+	MaxFileBytes           int64
 	ActiveStreams          int
 	Pairing                *pairingView
 	AgentCredential        *agentCredentialView
@@ -289,6 +290,22 @@ func (h *Handler) uploadFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "file exchange is misconfigured", http.StatusInternalServerError)
 		return
 	}
+	if r.Header.Get("X-CSRF-Token") != "" {
+		if !h.validCSRF(r.Header.Get("X-CSRF-Token")) {
+			http.Error(w, "invalid CSRF token", http.StatusForbidden)
+			return
+		}
+		if r.ContentLength <= 0 {
+			http.Error(w, "a non-empty Content-Length is required", http.StatusLengthRequired)
+			return
+		}
+		if r.ContentLength > limit {
+			http.Error(w, "file exceeds configured size", http.StatusRequestEntityTooLarge)
+			return
+		}
+		h.shareUpload(w, r, r.URL.Query().Get("name"), r.Header.Get("Content-Type"), r.Body, r.ContentLength)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit+(1<<20))
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		var tooLarge *http.MaxBytesError
@@ -316,12 +333,16 @@ func (h *Handler) uploadFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "file must not be empty", http.StatusBadRequest)
 		return
 	}
-	contentType, _, err := mime.ParseMediaType(header.Header.Get("Content-Type"))
+	h.shareUpload(w, r, header.Filename, header.Header.Get("Content-Type"), file, header.Size)
+}
+
+func (h *Handler) shareUpload(w http.ResponseWriter, r *http.Request, name, mimeType string, body io.Reader, size int64) {
+	contentType, _, err := mime.ParseMediaType(mimeType)
 	if err != nil || contentType == "" {
 		contentType = "application/octet-stream"
 	}
 	shared, err := h.config.Files.ShareFile(
-		r.Context(), header.Filename, contentType, "admin", file, header.Size,
+		r.Context(), name, contentType, "admin", body, size,
 	)
 	if errors.Is(err, ErrFileTooLarge) {
 		http.Error(w, "file exceeds configured size", http.StatusRequestEntityTooLarge)
@@ -726,7 +747,9 @@ func (h *Handler) renderPage(
 		return
 	}
 	var files []SharedFile
+	var maxFileBytes int64
 	if h.config.Files != nil {
+		maxFileBytes = h.config.Files.MaxSharedFileBytes()
 		files, err = h.config.Files.ListSharedFiles(r.Context())
 		if err != nil {
 			http.Error(w, "failed to list shared files", http.StatusInternalServerError)
@@ -752,6 +775,7 @@ func (h *Handler) renderPage(
 		PublisherTokens:        publisherTokens,
 		Files:                  files,
 		FilesEnabled:           h.config.Files != nil,
+		MaxFileBytes:           maxFileBytes,
 		ActiveStreams:          h.config.Broker.SubscriberCount(),
 		Pairing:                pairing,
 		AgentCredential:        agentCredential,
