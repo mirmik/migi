@@ -66,6 +66,7 @@ with sync_playwright() as p:
     page.locator('#next').click()
     expect(page.locator('#track-title')).to_have_text('Second track')
     if media == 'video':
+        page.wait_for_function('() => document.querySelector("video").videoHeight === 160')
         expect(page.locator('#subtitles')).to_be_disabled()
         expect(page.locator('#subtitles')).to_contain_text('Нет доступных субтитров')
         assert page.locator('video track').count() == 0
@@ -119,6 +120,12 @@ with sync_playwright() as p:
     page.evaluate(f'document.querySelector("{media}").pause()')
     page.set_viewport_size({'width': 390, 'height': 844})
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    if media == 'video':
+        page.wait_for_function('''() => {
+          const v = document.querySelector('video');
+          return v.videoHeight === 160 && v.clientHeight > v.clientWidth &&
+            v.clientHeight <= innerHeight * 0.65 + 1 && getComputedStyle(v).objectFit === 'contain';
+        }''')
     page.screenshot(path=str(output / 'mobile.png'), full_page=True)
     # A failed stream and failed catalog refresh have visible, recoverable errors.
     page.route('**/api/media/*', lambda route: route.fulfill(status=503, body='offline'))

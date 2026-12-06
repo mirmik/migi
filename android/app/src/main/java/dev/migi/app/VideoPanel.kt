@@ -35,6 +35,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -42,6 +43,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.ui.PlayerView
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 @UnstableApi
 internal class VideoPanel(
@@ -135,6 +137,11 @@ internal class VideoPanel(
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(MigiPalette.background)
+            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                    updateInlinePlayerHeight()
+                }
+            }
         }
         getSharedPreferences("video-library", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(libraryListener)
         buildPanels()
@@ -650,6 +657,10 @@ internal class VideoPanel(
             view.player = active
             var externalSelected = false
             active.addListener(object : Player.Listener {
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (player !== active) return
+                    if (fullscreen) updateFullscreenOrientation() else updateInlinePlayerHeight()
+                }
                 override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
                     if (player !== active) return
                     val speed = playbackParameters.speed
@@ -731,17 +742,46 @@ internal class VideoPanel(
             }
         }
     }
-    fun onConfigurationChanged() { updatePlayerLayout() }
+    fun onConfigurationChanged() { updateInlinePlayerHeight() }
     private fun updatePlayerLayout() {
         val view = playerView ?: return
         root.setBackgroundColor(if (fullscreen) Color.BLACK else MigiPalette.background)
         view.background = roundedDrawable(Color.BLACK, if (fullscreen) 0f else dp(20).toFloat())
         view.clipToOutline = !fullscreen
-        view.layoutParams = if (fullscreen) width(0).apply { weight = 1f } else {
-            val availableWidth = resources.displayMetrics.widthPixels - dp(40)
-            val height = minOf(availableWidth * 9 / 16, resources.displayMetrics.heightPixels / 2)
-            width(height).apply { marginStart = dp(20); marginEnd = dp(20) }
+        view.layoutParams = if (fullscreen) width(0).apply { weight = 1f }
+            else width(0).apply { marginStart = dp(20); marginEnd = dp(20) }
+        updateInlinePlayerHeight()
+    }
+    private fun videoAspectRatio(): Float? {
+        val size = player?.videoSize ?: return null
+        if (size.width <= 0 || size.height <= 0) return null
+        return (size.width * size.pixelWidthHeightRatio / size.height).takeIf { it.isFinite() && it > 0f }
+    }
+    private fun updateInlinePlayerHeight() {
+        val view = playerView ?: return
+        if (fullscreen) return
+        val metrics = resources.displayMetrics
+        val availableWidth = ((root.width.takeIf { it > 0 } ?: metrics.widthPixels) - dp(40)).coerceAtLeast(1)
+        val availableHeight = root.height.takeIf { it > 0 } ?: metrics.heightPixels
+        val aspectRatio = videoAspectRatio()
+        val height = if (aspectRatio != null && aspectRatio < 1f) {
+            // Leave room for the tabs and scrollable video details.
+            minOf((availableWidth / aspectRatio).roundToInt(), availableHeight * 2 / 3)
+        } else {
+            minOf(availableWidth * 9 / 16, metrics.heightPixels / 2)
         }
+        val params = view.layoutParams as LinearLayout.LayoutParams
+        if (params.height != height) {
+            params.height = height
+            view.layoutParams = params
+        }
+    }
+    private fun updateFullscreenOrientation() {
+        val aspectRatio = videoAspectRatio() ?: return
+        // MainActivity handles orientation changes without recreating this panel.
+        val orientation = if (aspectRatio < 1f) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (requestedOrientation != orientation) requestedOrientation = orientation
     }
     private fun stylePlayer(view: PlayerView) {
         view.setShowPreviousButton(false); view.setShowNextButton(false)
@@ -764,12 +804,12 @@ internal class VideoPanel(
             ?.indeterminateTintList = ColorStateList.valueOf(MigiPalette.primary)
     }
     private fun setFullscreen(enabled: Boolean) {
-        if (enabled && !fullscreen) orientationBeforeFullscreen = requestedOrientation
+        val wasFullscreen = fullscreen
+        if (enabled && !wasFullscreen) orientationBeforeFullscreen = requestedOrientation
         fullscreen = enabled
         onFullscreenChanged(enabled)
-        // MainActivity handles orientation changes without recreating this panel.
-        requestedOrientation = if (enabled) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            else orientationBeforeFullscreen
+        if (enabled) updateFullscreenOrientation()
+        else if (wasFullscreen) requestedOrientation = orientationBeforeFullscreen
         playerView?.setFullscreenButtonState(enabled)
         for (index in 0 until root.childCount) {
             val child = root.getChildAt(index)

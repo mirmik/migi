@@ -241,12 +241,12 @@ func browserMediaSmoke(t *testing.T, kind string) {
 			t.Fatal(err)
 		}
 		mime = "video/webm"
-		plain := dir + "/plain.webm"
-		strip := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-i", fixture, "-map", "0:v", "-map", "0:a", "-c", "copy", plain)
-		if out, err := strip.CombinedOutput(); err != nil {
-			t.Fatalf("plain fixture: %v %s", err, out)
+		portrait := dir + "/portrait.webm"
+		rotate := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-i", fixture, "-map", "0:v", "-map", "0:a", "-vf", "transpose=clock", "-c:v", "libvpx", "-b:v", "60k", "-c:a", "copy", portrait)
+		if out, err := rotate.CombinedOutput(); err != nil {
+			t.Fatalf("portrait fixture: %v %s", err, out)
 		}
-		withoutSubtitles, err = os.ReadFile(plain)
+		withoutSubtitles, err = os.ReadFile(portrait)
 		if err != nil {
 			t.Fatal(err)
 		}
