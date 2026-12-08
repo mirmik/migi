@@ -75,6 +75,8 @@ android {
         targetSdk = 36
         versionCode = configuredVersionCode
         versionName = configuredVersionName
+        // The QUIC and Even G2 native libraries are built for arm64.
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     ndkVersion = "27.2.12479018"
@@ -125,6 +127,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.10.1")
     implementation("androidx.media3:media3-session:1.10.1")
     implementation("androidx.media3:media3-ui:1.10.1")
+    implementation("com.google.android.filament:filament-utils-android:1.75.0")
     testImplementation("junit:junit:4.13.2")
 }
 

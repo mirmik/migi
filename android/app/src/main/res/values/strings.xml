@@ -159,4 +159,11 @@
     <string name="pdf_viewer_previous">Previous</string>
     <string name="pdf_viewer_next">Next</string>
     <string name="close_pdf_viewer">Close</string>
+    <string name="open_glb_file">View 3D</string>
+    <string name="opening_glb_file">Downloading and verifying 3D model…</string>
+    <string name="glb_file_opened">Opened: %1$s</string>
+    <string name="glb_viewer_loading">Loading 3D model…</string>
+    <string name="glb_viewer_failed">Cannot open this GLB model.</string>
+    <string name="glb_viewer_hint">Drag to rotate, pinch to zoom, or drag with two fingers to move.</string>
+    <string name="glb_viewer_close">Close</string>
 </resources>

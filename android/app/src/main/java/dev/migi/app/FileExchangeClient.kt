@@ -154,6 +154,21 @@ internal class FileExchangeClient(private val context: Context) {
         )
     }
 
+    fun downloadGlbForViewing(file: SharedFile): File {
+        require(file.isViewableGlb()) { "Unsupported 3D model format" }
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        File(context.cacheDir, GlbViewerPolicy.CACHE_DIRECTORY).listFiles()
+            ?.filter { it.name.startsWith(GlbViewerPolicy.FILE_PREFIX) && it.lastModified() < cutoff }
+            ?.forEach(File::delete)
+        return downloadVerified(
+            file = file,
+            directoryName = GlbViewerPolicy.CACHE_DIRECTORY,
+            prefix = GlbViewerPolicy.FILE_PREFIX,
+            suffix = GlbViewerPolicy.FILE_SUFFIX,
+            maxBytes = MAX_FILE_BYTES,
+        )
+    }
+
     fun downloadThumbnail(file: SharedFile, destination: File) {
         require(file.isViewableImage()) { "Unsupported image format" }
         val config = config()

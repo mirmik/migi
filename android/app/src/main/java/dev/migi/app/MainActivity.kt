@@ -1546,6 +1546,8 @@ class MainActivity : Activity() {
                     for (file in files) {
                         val image = file.isViewableImage()
                         val pdf = file.isViewablePdf()
+                        val glb = file.isViewableGlb()
+                        val canPreview = glb || pdf || image || file.isViewableHTML()
                         val thumbnail = if (image) ImageView(this).apply {
                             scaleType = ImageView.ScaleType.FIT_CENTER
                             background = roundedDrawable(MigiPalette.surfaceHigh, dp(12).toFloat())
@@ -1591,13 +1593,15 @@ class MainActivity : Activity() {
                         val actions = LinearLayout(this).apply {
                             orientation = LinearLayout.HORIZONTAL
                         }
-                        if (file.isViewableHTML() || image || pdf) {
+                        if (canPreview) {
                             val openLabel = when {
+                                glb -> R.string.open_glb_file
                                 pdf -> R.string.open_pdf_file
                                 image -> R.string.open_image_file
                                 else -> R.string.open_html_file
                             }
                             val openingLabel = when {
+                                glb -> R.string.opening_glb_file
                                 pdf -> R.string.opening_pdf_file
                                 image -> R.string.opening_image_file
                                 else -> R.string.opening_html_file
@@ -1611,12 +1615,13 @@ class MainActivity : Activity() {
                                     updateStatus(openingLabel)
                                     thread(name = "migi-viewer-download") {
                                         val result = runCatching {
-                                            FileExchangeClient(this@MainActivity)
-                                                .let { client ->
-                                                    if (pdf) client.downloadPdfForViewing(file)
-                                                    else if (image) client.downloadImageForViewing(file)
-                                                    else client.downloadForViewing(file)
-                                                }
+                                            val client = FileExchangeClient(this@MainActivity)
+                                            when {
+                                                glb -> client.downloadGlbForViewing(file)
+                                                pdf -> client.downloadPdfForViewing(file)
+                                                image -> client.downloadImageForViewing(file)
+                                                else -> client.downloadForViewing(file)
+                                            }
                                         }
                                         runOnUiThread {
                                             if (isFinishing || isDestroyed) {
@@ -1628,26 +1633,20 @@ class MainActivity : Activity() {
                                             result.onSuccess { temporary ->
                                                 updateStatus(
                                                     getString(when {
+                                                        glb -> R.string.glb_file_opened
                                                         pdf -> R.string.pdf_file_opened
                                                         image -> R.string.image_file_opened
                                                         else -> R.string.html_file_opened
                                                     }, file.name),
                                                 )
-                                                startActivity(
-                                                    if (pdf) PdfViewerActivity.intent(
-                                                        this@MainActivity,
-                                                        file.name,
-                                                        temporary,
-                                                    ) else if (image) ImageViewerActivity.intent(
-                                                        this@MainActivity,
-                                                        file.name,
-                                                        temporary,
-                                                    ) else HtmlViewerActivity.intent(
-                                                        this@MainActivity,
-                                                        file.name,
-                                                        temporary,
-                                                    ),
-                                                )
+                                                val context = this@MainActivity
+                                                val intent = when {
+                                                    glb -> GlbViewerActivity.intent(context, file.name, temporary)
+                                                    pdf -> PdfViewerActivity.intent(context, file.name, temporary)
+                                                    image -> ImageViewerActivity.intent(context, file.name, temporary)
+                                                    else -> HtmlViewerActivity.intent(context, file.name, temporary)
+                                                }
+                                                startActivity(intent)
                                             }.onFailure {
                                                 val message = getString(
                                                     R.string.file_transfer_failed,
@@ -1680,7 +1679,7 @@ class MainActivity : Activity() {
                                 )
                             }
                         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            if (file.isViewableHTML() || image || pdf) marginStart = dp(5)
+                            if (canPreview) marginStart = dp(5)
                         })
                         content.addView(actions, matchWidth())
                         val item = MaterialCardView(this).apply {
@@ -2004,6 +2003,7 @@ class MainActivity : Activity() {
                 result.onSuccess {
                     endpoint.setText(invitation.endpoint)
                     certificatePin.setText(invitation.pin)
+                    refreshFiles()
                     refreshSavedPlaylists()
                     startForegroundService(
                         Intent(this, ConnectionService::class.java)
