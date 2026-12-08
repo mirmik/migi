@@ -94,14 +94,21 @@ internal object PlaybackQueueCodec {
 		val size = json.getLong("size")
 		val sha256 = json.getString("sha256").lowercase()
 		val array = if (json.has("subtitles")) json.getJSONArray("subtitles") else null
-        require(array == null || array.length() <= 8) { "Too many subtitles" }
-        val subtitles = if (array == null) emptyList() else (0 until array.length()).map { index ->
-            val item = array.getJSONObject(index)
-            PlaybackSubtitle(item.getString("id"), item.getString("label"), item.optString("language"),
-                item.optBoolean("default"), item.getString("mime"), item.getLong("size"), item.getString("sha256"))
-        }
-        validateSubtitles(subtitles)
-        return PlaybackTrack(id, title, artist, mime, size, sha256, subtitles)
+		require(array == null || array.length() <= 8) { "Too many subtitles" }
+		val subtitles = if (array == null) emptyList() else (0 until array.length()).map { index ->
+			val item = array.getJSONObject(index)
+			PlaybackSubtitle(
+				item.getString("id"),
+				item.getString("label"),
+				item.optString("language"),
+				item.optBoolean("default"),
+				item.getString("mime"),
+				item.getLong("size"),
+				item.getString("sha256"),
+			)
+		}
+		validateSubtitles(subtitles)
+		return PlaybackTrack(id, title, artist, mime, size, sha256, subtitles)
 	}
 
     internal fun validateSubtitles(subtitles: List<PlaybackSubtitle>) {

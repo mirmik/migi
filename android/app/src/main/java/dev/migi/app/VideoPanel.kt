@@ -27,6 +27,7 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -45,7 +46,7 @@ import androidx.media3.ui.PlayerView
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
-@UnstableApi
+@OptIn(UnstableApi::class)
 internal class VideoPanel(
     private val activity: Activity,
     private val onFullscreenChanged: (Boolean) -> Unit,

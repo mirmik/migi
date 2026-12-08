@@ -13,9 +13,9 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.widget.AppCompatImageView
 import com.google.android.material.button.MaterialButton
 import java.io.File
 import kotlin.concurrent.thread
@@ -124,7 +124,7 @@ class ImageViewerActivity : Activity() {
     }
 }
 
-internal class ZoomImageView(context: Context) : ImageView(context) {
+internal class ZoomImageView(context: Context) : AppCompatImageView(context) {
     private var fit = 1f
     private var zoom = 1f
     private var offsetX = 0f
