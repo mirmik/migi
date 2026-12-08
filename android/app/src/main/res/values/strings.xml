@@ -166,4 +166,9 @@
     <string name="glb_viewer_failed">Cannot open this GLB model.</string>
     <string name="glb_viewer_hint">Drag to rotate, pinch to zoom, or drag with two fingers to move.</string>
     <string name="glb_viewer_close">Close</string>
+    <string name="play_video_file">Play video</string>
+    <string name="opening_video_file">Downloading and verifying video…</string>
+    <string name="video_file_opened">Opened: %1$s</string>
+    <string name="video_viewer_failed">Cannot play this MP4 file.</string>
+    <string name="close_video_viewer">Close</string>
 </resources>

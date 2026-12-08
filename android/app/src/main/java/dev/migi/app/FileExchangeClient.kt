@@ -169,6 +169,24 @@ internal class FileExchangeClient(private val context: Context) {
         )
     }
 
+    fun downloadMp4ForViewing(file: SharedFile): File {
+        require(file.isViewableMp4()) { "Unsupported MP4 format" }
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        File(context.cacheDir, SharedVideoViewerPolicy.CACHE_DIRECTORY).listFiles()
+            ?.filter {
+                it.name.startsWith(SharedVideoViewerPolicy.FILE_PREFIX) &&
+                    it.name.endsWith(SharedVideoViewerPolicy.FILE_SUFFIX) && it.lastModified() < cutoff
+            }
+            ?.forEach(File::delete)
+        return downloadVerified(
+            file = file,
+            directoryName = SharedVideoViewerPolicy.CACHE_DIRECTORY,
+            prefix = SharedVideoViewerPolicy.FILE_PREFIX,
+            suffix = SharedVideoViewerPolicy.FILE_SUFFIX,
+            maxBytes = MAX_FILE_BYTES,
+        )
+    }
+
     fun downloadThumbnail(file: SharedFile, destination: File) {
         require(file.isViewableImage()) { "Unsupported image format" }
         val config = config()

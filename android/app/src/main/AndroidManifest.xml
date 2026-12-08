@@ -73,6 +73,7 @@
 
         <activity android:name=".PdfViewerActivity" android:exported="false" />
         <activity android:name=".GlbViewerActivity" android:exported="false" />
+        <activity android:name=".SharedVideoViewerActivity" android:exported="false" />
 
         <service
             android:name=".ConnectionService"
