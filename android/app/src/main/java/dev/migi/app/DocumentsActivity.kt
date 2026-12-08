@@ -50,7 +50,12 @@ class DocumentsActivity : Activity() {
     private fun list() {
         generation++; eventId = 0; pages = emptyList(); root.removeAllViews()
         label("Документы", 26f)
-        button("Вернуться к пейджеру на очках") { repository.returnToPager(); android.widget.Toast.makeText(this, "Пейджер выбран", android.widget.Toast.LENGTH_SHORT).show() }
+        if (resources.getBoolean(R.bool.even_g2_available)) {
+            button("Вернуться к пейджеру на очках") {
+                repository.returnToPager()
+                android.widget.Toast.makeText(this, "Пейджер выбран", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
         val entries = repository.entries()
         if (entries.isEmpty()) label("Здесь появятся записки, присланные агентами. Они доступны и без интернета.")
         entries.forEach { entry -> button("${entry.title}\n${entry.agent}") { open(entry.eventId) } }
@@ -85,15 +90,17 @@ class DocumentsActivity : Activity() {
             setOnClickListener { page++; repository.savePage(eventId, page); display() }
         }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(navigation)
-        button("Читать на очках") {
-            repository.savePage(eventId, page)
-            repository.select(eventId)
-            if (G2PagerBridge.enabled(this)) {
-                startForegroundService(Intent(this, ConnectionService::class.java))
-                android.widget.Toast.makeText(this, "Документ отправлен на очки", android.widget.Toast.LENGTH_SHORT).show()
-            } else {
-                android.widget.Toast.makeText(this, "Включите вывод на очки", android.widget.Toast.LENGTH_SHORT).show()
-                startActivity(Intent(this, G2ExperimentActivity::class.java))
+        if (resources.getBoolean(R.bool.even_g2_available)) {
+            button("Читать на очках") {
+                repository.savePage(eventId, page)
+                repository.select(eventId)
+                if (G2PagerBridge.enabled(this)) {
+                    startForegroundService(Intent(this, ConnectionService::class.java))
+                    android.widget.Toast.makeText(this, "Документ отправлен на очки", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    android.widget.Toast.makeText(this, "Включите вывод на очки", android.widget.Toast.LENGTH_SHORT).show()
+                    startActivity(Intent(this, G2ExperimentActivity::class.java))
+                }
             }
         }
     }

@@ -1,3 +1,4 @@
 <resources>
+    <bool name="even_g2_available">false</bool>
     <string name="g2_experiment">Очки Even G2 — настройки</string>
 </resources>

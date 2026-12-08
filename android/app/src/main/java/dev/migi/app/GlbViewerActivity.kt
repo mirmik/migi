@@ -4,11 +4,13 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.opengl.Matrix
 import android.os.Bundle
 import android.text.TextUtils
 import android.util.Log
 import android.view.Choreographer
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
@@ -26,6 +28,7 @@ import com.google.android.material.button.MaterialButton
 import java.io.File
 import java.nio.ByteBuffer
 import kotlin.concurrent.thread
+import kotlin.math.hypot
 
 class GlbViewerActivity : Activity() {
     private var temporary: File? = null
@@ -117,13 +120,18 @@ class GlbViewerActivity : Activity() {
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility") // Filament uses the surface for orbit and zoom gestures.
+    @SuppressLint("ClickableViewAccessibility") // The surface handles camera gestures.
     private fun showModel(buffer: ByteBuffer) {
         Utils.init()
+        val targetZ = -4f
+        val homeX = 2f
+        val homeY = 1.5f
+        val homeZ = 1.5f
         val orbit = Manipulator.Builder()
-            .targetPosition(0f, 0f, -4f)
-            .orbitHomePosition(2f, 1.5f, 1.5f)
+            .targetPosition(0f, 0f, targetZ)
+            .orbitHomePosition(homeX, homeY, homeZ)
             .viewport(surface.width, surface.height)
+            .zoomSpeed(1f)
             .build(Manipulator.Mode.ORBIT)
         val modelViewer = ModelViewer(surface, manipulator = orbit)
         modelViewer.loadModelGlb(buffer)
@@ -139,7 +147,7 @@ class GlbViewerActivity : Activity() {
             clearColor = doubleArrayOf(0.012, 0.017, 0.026, 1.0)
         }
         addLighting(modelViewer)
-        surface.setOnTouchListener(modelViewer)
+        surface.setOnTouchListener(GlbCameraGestures(orbit, Matrix.length(homeX, homeY, homeZ - targetZ)))
         viewer = modelViewer
         if (resumed) Choreographer.getInstance().postFrameCallback(frames)
     }
@@ -206,5 +214,64 @@ class GlbViewerActivity : Activity() {
             Intent(context, GlbViewerActivity::class.java)
                 .putExtra(EXTRA_NAME, name)
                 .putExtra(EXTRA_PATH, file.absolutePath)
+    }
+}
+
+private class GlbCameraGestures(
+    private val camera: Manipulator,
+    private var distance: Float,
+) : View.OnTouchListener {
+    private var pinch: Pinch? = null
+
+    override fun onTouch(view: View, event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                camera.grabEnd()
+                pinch = null
+                val lifted = if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) event.actionIndex else -1
+                val fingers = (0 until event.pointerCount).filterNot { it == lifted }
+                when (fingers.size) {
+                    1 -> camera.grabBegin(event.getX(fingers[0]).toInt(), view.height - event.getY(fingers[0]).toInt(), false)
+                    2 -> pinch = Pinch.from(event, view.height, fingers[0], fingers[1])
+                }
+            }
+            MotionEvent.ACTION_MOVE -> when (event.pointerCount) {
+                1 -> camera.grabUpdate(event.x.toInt(), view.height - event.y.toInt())
+                2 -> movePinch(Pinch.from(event, view.height, 0, 1))
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                camera.grabEnd()
+                pinch = null
+            }
+        }
+        return true
+    }
+
+    private fun movePinch(current: Pinch) {
+        val previous = pinch ?: return
+        if (previous.x != current.x || previous.y != current.y) {
+            camera.grabBegin(previous.x, previous.y, true)
+            camera.grabUpdate(current.x, current.y)
+            camera.grabEnd()
+        }
+        if (previous.span > 0f && current.span > 0f) {
+            // Camera distance is inverse to zoom. Keep the eye outside the normalized model.
+            val newDistance = (distance * (previous.span / current.span)).coerceIn(1.85f, 24f)
+            camera.scroll(current.x, current.y, newDistance - distance)
+            distance = newDistance
+        }
+        pinch = current
+    }
+
+    private data class Pinch(val x: Int, val y: Int, val span: Float) {
+        companion object {
+            fun from(event: MotionEvent, height: Int, first: Int, second: Int): Pinch {
+                val x0 = event.getX(first)
+                val y0 = event.getY(first)
+                val x1 = event.getX(second)
+                val y1 = event.getY(second)
+                return Pinch(((x0 + x1) / 2f).toInt(), height - ((y0 + y1) / 2f).toInt(), hypot(x1 - x0, y1 - y0))
+            }
+        }
     }
 }

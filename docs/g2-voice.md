@@ -1,5 +1,9 @@
 # G2 voice input
 
+The Even G2 experiment is paused in the Android app. The `even_g2_available`
+resource in `android/app/src/main/res/values/g2.xml` controls access to the
+glasses screens and startup of the pager and voice bridge.
+
 Build55 sends new recordings automatically: glasses → private voice upload → STT →
 agent. At the same time, the recognized text appears on the glasses. There is no
 second confirmation click. While that request is active, swipes read its transcript

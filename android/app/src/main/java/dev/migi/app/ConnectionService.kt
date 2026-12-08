@@ -53,13 +53,15 @@ class ConnectionService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING,
         )
         acquireKeepAliveLocks()
-        g2Pager = G2PagerBridge(this) { enabled ->
-            startForeground(
-                CONNECTION_NOTIFICATION_ID,
-                connectionNotification(if (enabled) "Migi connection • G2 pager enabled" else "Migi connection"),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING or
-                    (if (enabled) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0),
-            )
+        if (resources.getBoolean(R.bool.even_g2_available)) {
+            g2Pager = G2PagerBridge(this) { enabled ->
+                startForeground(
+                    CONNECTION_NOTIFICATION_ID,
+                    connectionNotification(if (enabled) "Migi connection • G2 pager enabled" else "Migi connection"),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING or
+                        (if (enabled) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0),
+                )
+            }
         }
     }
 
