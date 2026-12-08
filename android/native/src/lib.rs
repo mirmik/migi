@@ -108,6 +108,7 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_releaseMetadata(
     certificate_pin: JString,
     credential: JString,
     artifact_id: JString,
+    transfer: JObject,
 ) -> jstring {
     let result = (|| -> Result<String, AnyError> {
         let endpoint: String = env.get_string(&endpoint)?.into();
@@ -117,7 +118,7 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_releaseMetadata(
         let expected_pin = parse_pin(&certificate_pin)?;
         validate_token(&credential)?;
         validate_artifact_id(&artifact_id)?;
-        small_request(
+        small_request_cancellable(
             &endpoint,
             &expected_pin,
             "GET",
@@ -125,6 +126,11 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_releaseMetadata(
             None,
             Some(&credential),
             "200",
+            &mut || {
+                env.call_method(&transfer, "isCancelled", "()Z", &[])
+                    .and_then(|value| value.z())
+                    .unwrap_or(true)
+            },
         )
     })();
     let response = match result {
@@ -146,6 +152,7 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_downloadRelease(
     artifact_id: JString,
     file_descriptor: jint,
     max_bytes: jlong,
+    transfer: JObject,
 ) -> jstring {
     let result = (|| -> Result<String, AnyError> {
         let endpoint: String = env.get_string(&endpoint)?.into();
@@ -165,13 +172,18 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_downloadRelease(
             return Err(io::Error::last_os_error().into());
         }
         let mut destination = unsafe { File::from_raw_fd(duplicated) };
-        download_request(
+        download_request_cancellable(
             &endpoint,
             &expected_pin,
             &credential,
             &format!("/v1/releases/{artifact_id}/apk"),
             &mut destination,
             max_bytes as u64,
+            &mut |received| {
+                env.call_method(&transfer, "onTransfer", "(J)Z", &[JValue::Long(received as jlong)])
+                    .and_then(|value| value.z())
+                    .unwrap_or(true)
+            },
         )
     })();
     let response = match result {
@@ -555,7 +567,7 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_downloadMediaChunk(
             &endpoint, &expected_pin, &credential,
             &format!("/v1/media/{media_id}/chunks/{offset}?sha256={sha256}"),
             &mut destination, std::cmp::min(CHUNK, size-offset) as u64,
-            &mut || env.call_method(&thread, "isInterrupted", "()Z", &[])
+            &mut |_| env.call_method(&thread, "isInterrupted", "()Z", &[])
                 .and_then(|value| value.z()).unwrap_or(true),
         )
     })();
@@ -753,6 +765,21 @@ fn small_request(
     bearer: Option<&str>,
     expected_status: &str,
 ) -> Result<String, AnyError> {
+    small_request_cancellable(
+        endpoint, expected_pin, method, path, body, bearer, expected_status, &mut || false,
+    )
+}
+
+fn small_request_cancellable(
+    endpoint: &str,
+    expected_pin: &[u8; 32],
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    bearer: Option<&str>,
+    expected_status: &str,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> Result<String, AnyError> {
     let url = Url::parse(endpoint)?;
     if url.scheme() != "https" {
         return Err(invalid("endpoint must use https"));
@@ -789,6 +816,9 @@ fn small_request(
 
     let result = (|| -> Result<String, AnyError> {
         loop {
+            if cancelled() {
+                return Err(invalid("request cancelled"));
+            }
             if Instant::now() >= deadline {
                 return Err("request timed out".into());
             }
@@ -1124,7 +1154,7 @@ fn download_request(
     destination: &mut File,
     max_bytes: u64,
 ) -> Result<String, AnyError> {
-    download_request_cancellable(endpoint, expected_pin, credential, request_path, destination, max_bytes, &mut || false)
+    download_request_cancellable(endpoint, expected_pin, credential, request_path, destination, max_bytes, &mut |_| false)
 }
 
 fn download_request_cancellable(
@@ -1134,7 +1164,7 @@ fn download_request_cancellable(
     request_path: &str,
     destination: &mut File,
     max_bytes: u64,
-    cancelled: &mut dyn FnMut() -> bool,
+    on_transfer: &mut dyn FnMut(u64) -> bool,
 ) -> Result<String, AnyError> {
     let is_chunk = request_path.contains("/chunks/");
     let (offset, mut digest) = prepare_download_prefix(
@@ -1184,7 +1214,9 @@ fn download_request_cancellable(
 
     let result = (|| -> Result<String, AnyError> {
         loop {
-            if cancelled() { return Err(invalid("media request cancelled")); }
+            if on_transfer(received) {
+                return Err(invalid("download cancelled"));
+            }
             if Instant::now() >= deadline {
                 return Err("artifact download timed out".into());
             }
@@ -1301,6 +1333,9 @@ fn download_request_cancellable(
                                 return Err(invalid(
                                     "artifact byte count differs from content length",
                                 ));
+                            }
+                            if on_transfer(received) {
+                                return Err(invalid("download cancelled"));
                             }
                             destination.sync_all()?;
                             let actual_digest = hex_lower(&digest.finalize());

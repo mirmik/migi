@@ -9,82 +9,161 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
+import android.util.Log
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
+import java.util.concurrent.CancellationException
 import kotlin.concurrent.thread
 import org.json.JSONObject
 
 class ReleaseInstaller(private val context: Context) {
-    fun download(artifactID: String, onComplete: (Result<Unit>) -> Unit) {
+    fun download(artifactID: String, onComplete: (Result<Unit>) -> Unit): Boolean {
+        val transfer = synchronized(downloadLock) {
+            if (activeDownload != null) return false
+            NativeReleaseDownload(artifactID).also { activeDownload = it }
+        }
         thread(name = "migi-release-download") {
-            val result = ReleaseRepository(context).use { repository ->
-                runCatching {
-                    val release = requireNotNull(repository.findRelease(artifactID)) {
-                        "Unknown release"
-                    }
-                    val connection = connection()
-                    repository.updateState(artifactID, ReleaseRepository.STATE_DOWNLOADING)
-                    val metadataResponse = NativeQuicClient.releaseMetadata(
-                        connection.endpoint,
-                        connection.pin,
-                        connection.credential,
-                        artifactID,
-                    )
-                    checkNativeResponse(metadataResponse)
-                    val metadata = parseMetadata(metadataResponse)
-                    check(metadata.artifactID == artifactID)
-                    check(metadata.packageName == release.artifact.packageName)
-                    check(metadata.versionCode == release.artifact.versionCode)
-                    check(metadata.versionName == release.artifact.versionName)
-                    check(metadata.size in 1..MAX_APK_BYTES)
-                    repository.updateMetadata(artifactID, metadata)
-
-                    val directory = File(context.cacheDir, "releases").apply {
-                        check(mkdirs() || isDirectory) { "Failed to create release cache" }
-                    }
-                    val file = File(directory, "$artifactID.apk")
-                    ParcelFileDescriptor.open(
-                        file,
-                        ParcelFileDescriptor.MODE_CREATE or
-                            ParcelFileDescriptor.MODE_TRUNCATE or
-                            ParcelFileDescriptor.MODE_READ_WRITE,
-                    ).use { descriptor ->
-                        val downloadResponse = NativeQuicClient.downloadRelease(
-                            connection.endpoint,
-                            connection.pin,
-                            connection.credential,
-                            artifactID,
-                            descriptor.fd,
-                            metadata.size,
-                        )
-                        checkNativeResponse(downloadResponse)
-                        val download = JSONObject(downloadResponse)
-                        check(download.getLong("bytes") == metadata.size) {
-                            "Downloaded size differs"
-                        }
-                        check(download.getString("sha256").equals(metadata.sha256, ignoreCase = true)) {
-                            "Downloaded digest differs"
-                        }
-                    }
-                    verifyAPK(file, metadata)
-                    repository.updateState(
-                        artifactID,
-                        ReleaseRepository.STATE_DOWNLOADED,
-                        tempPath = file.absolutePath,
-                    )
-                }.onFailure { error ->
-                    repository.findRelease(artifactID)?.let {
-                        repository.updateState(
-                            artifactID,
-                            ReleaseRepository.STATE_FAILED,
-                            tempPath = it.tempPath,
-                            error = error.message ?: error.javaClass.simpleName,
-                        )
-                    }
+            val result = runCatching {
+                ReleaseRepository(context).use { repository ->
+                    download(repository, transfer)
                 }
             }
-            (context as? Activity)?.runOnUiThread { onComplete(result) } ?: onComplete(result)
+            synchronized(downloadLock) { activeDownload = null }
+            ReleaseChanges.publish()
+            onComplete(result)
+        }
+        return true
+    }
+
+    fun cancelDownload(artifactID: String) {
+        synchronized(downloadLock) {
+            activeDownload?.takeIf { it.artifactID == artifactID }?.cancel()
+        }
+        ReleaseChanges.publish()
+    }
+
+    private fun download(repository: ReleaseRepository, transfer: NativeReleaseDownload) {
+        val artifactID = transfer.artifactID
+        val release = synchronized(downloadLock) {
+            checkCancellation(transfer)
+            requireNotNull(repository.findRelease(artifactID)) { "Unknown release" }.also {
+                check(it.state in DOWNLOADABLE_STATES && it.tempPath == null) {
+                    "Release is no longer available for download"
+                }
+                repository.updateState(artifactID, ReleaseRepository.STATE_DOWNLOADING)
+            }
+        }
+        var file: File? = null
+        try {
+            checkCancellation(transfer)
+            val connection = connection()
+            val metadataResponse = NativeQuicClient.releaseMetadata(
+                connection.endpoint,
+                connection.pin,
+                connection.credential,
+                artifactID,
+                transfer,
+            )
+            checkNativeResponse(metadataResponse)
+            val metadata = parseMetadata(metadataResponse)
+            check(metadata.artifactID == artifactID)
+            check(metadata.packageName == release.artifact.packageName)
+            check(metadata.versionCode == release.artifact.versionCode)
+            check(metadata.versionName == release.artifact.versionName)
+            check(metadata.size in 1..MAX_APK_BYTES)
+            synchronized(downloadLock) {
+                checkCancellation(transfer)
+                repository.updateMetadata(artifactID, metadata)
+            }
+            transfer.size = metadata.size
+
+            val destination = requireNotNull(cacheFile(artifactID)) { "Invalid release ID" }
+            file = destination
+            val directory = requireNotNull(destination.parentFile)
+            check(directory.mkdirs() || directory.isDirectory) { "Failed to create release cache" }
+            ParcelFileDescriptor.open(
+                destination,
+                ParcelFileDescriptor.MODE_CREATE or
+                    ParcelFileDescriptor.MODE_TRUNCATE or
+                    ParcelFileDescriptor.MODE_READ_WRITE,
+            ).use { descriptor ->
+                val downloadResponse = NativeQuicClient.downloadRelease(
+                    connection.endpoint,
+                    connection.pin,
+                    connection.credential,
+                    artifactID,
+                    descriptor.fd,
+                    metadata.size,
+                    transfer,
+                )
+                checkNativeResponse(downloadResponse)
+                val download = JSONObject(downloadResponse)
+                check(download.getLong("bytes") == metadata.size) { "Downloaded size differs" }
+                check(download.getString("sha256").equals(metadata.sha256, ignoreCase = true)) {
+                    "Downloaded digest differs"
+                }
+            }
+            verifyAPK(destination, metadata) { checkCancellation(transfer) }
+            synchronized(downloadLock) {
+                checkCancellation(transfer)
+                repository.updateState(
+                    artifactID,
+                    ReleaseRepository.STATE_DOWNLOADED,
+                    tempPath = destination.absolutePath,
+                )
+            }
+        } catch (error: Exception) {
+            synchronized(downloadLock) {
+                file?.let(::deletePartialFile)
+                val failure = if (transfer.isCancelled()) cancellationError() else error
+                if (repository.findRelease(artifactID)?.state == ReleaseRepository.STATE_DOWNLOADING) {
+                    repository.updateState(
+                        artifactID,
+                        ReleaseRepository.STATE_FAILED,
+                        error = failure.message ?: failure.javaClass.simpleName,
+                    )
+                }
+                throw failure
+            }
+        }
+    }
+
+    fun resetForPairing() {
+        synchronized(downloadLock) {
+            activeDownload?.cancel()
+            ReleaseRepository(context).use { it.resetForPairing() }
+        }
+    }
+
+    private fun checkCancellation(transfer: NativeReleaseDownload) {
+        if (transfer.isCancelled()) throw cancellationError()
+    }
+
+    private fun cancellationError() = CancellationException(context.getString(R.string.release_download_cancelled))
+
+    private fun cacheFile(artifactID: String): File? =
+        artifactID.takeIf(ARTIFACT_ID::matches)?.let { File(context.cacheDir, "releases/$it.apk") }
+
+    private fun deletePartialFile(file: File) {
+        if (!file.delete() && file.exists()) Log.w("MigiRelease", "Could not delete partial APK")
+    }
+
+    private fun reconcileDownloads(repository: ReleaseRepository) {
+        synchronized(downloadLock) {
+            for (release in repository.listReleases()) {
+                val artifactID = release.artifact.id
+                if (release.state == ReleaseRepository.STATE_DOWNLOADING &&
+                    artifactID != activeDownload?.artifactID
+                ) {
+                    cacheFile(artifactID)?.let(::deletePartialFile)
+                    repository.updateState(
+                        artifactID,
+                        ReleaseRepository.STATE_FAILED,
+                        error = context.getString(R.string.release_download_interrupted),
+                    )
+                }
+            }
         }
     }
 
@@ -137,6 +216,7 @@ class ReleaseInstaller(private val context: Context) {
 
     fun reconcileSessions() {
         ReleaseRepository(context).use { repository ->
+            reconcileDownloads(repository)
             val installer = context.packageManager.packageInstaller
             val owned = installer.mySessions.associateBy { it.sessionId }
             val releases = repository.listReleases()
@@ -173,9 +253,10 @@ class ReleaseInstaller(private val context: Context) {
         android.net.Uri.parse("package:${context.packageName}"),
     )
 
-    private fun verifyAPK(file: File, metadata: ReleaseMetadata) {
+    private fun verifyAPK(file: File, metadata: ReleaseMetadata, checkCancellation: () -> Unit = {}) {
         check(file.isFile && file.length() == metadata.size) { "APK size differs" }
-        check(file.sha256().equals(metadata.sha256, ignoreCase = true)) { "APK digest differs" }
+        check(file.sha256(checkCancellation).equals(metadata.sha256, ignoreCase = true)) { "APK digest differs" }
+        checkCancellation()
         val packageInfo = requireNotNull(
             context.packageManager.getPackageArchiveInfo(
                 file.absolutePath,
@@ -247,12 +328,50 @@ class ReleaseInstaller(private val context: Context) {
 
     companion object {
         private const val MAX_APK_BYTES = 256L shl 20
+        private val ARTIFACT_ID = Regex("[A-Za-z0-9_-]{32}")
+        private val DOWNLOADABLE_STATES = setOf(
+            ReleaseRepository.STATE_PENDING,
+            ReleaseRepository.STATE_DISMISSED,
+            ReleaseRepository.STATE_FAILED,
+        )
+        private val downloadLock = Any()
+
+        @Volatile
+        internal var activeDownload: NativeReleaseDownload? = null
+            private set
+
         const val ACTION_INSTALL_RESULT = "dev.migi.app.action.INSTALL_RESULT"
         const val EXTRA_ARTIFACT_ID = "artifact_id"
         const val EXTRA_EXPECTED_SESSION_ID = "expected_session_id"
 
         @Volatile
         var foregroundActivity: Activity? = null
+    }
+}
+
+internal class NativeReleaseDownload(val artifactID: String) {
+    var size: Long = 0
+
+    @Volatile
+    var percent: Int = 0
+        private set
+
+    @Volatile
+    private var cancelled = false
+
+    fun cancel() {
+        cancelled = true
+    }
+
+    fun isCancelled(): Boolean = cancelled
+
+    fun onTransfer(bytes: Long): Boolean {
+        val progress = (bytes * 100 / size).toInt().coerceIn(0, 100)
+        if (progress != percent) {
+            percent = progress
+            ReleaseChanges.publish()
+        }
+        return cancelled
     }
 }
 
@@ -303,10 +422,11 @@ class InstallResultReceiver : BroadcastReceiver() {
     }
 }
 
-private fun File.sha256(): String = FileInputStream(this).use { input ->
+private fun File.sha256(checkCancellation: () -> Unit): String = FileInputStream(this).use { input ->
     val digest = MessageDigest.getInstance("SHA-256")
     val buffer = ByteArray(64 * 1024)
     while (true) {
+        checkCancellation()
         val read = input.read(buffer)
         if (read < 0) break
         digest.update(buffer, 0, read)

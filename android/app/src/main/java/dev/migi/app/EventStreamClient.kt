@@ -52,6 +52,7 @@ internal object NativeQuicClient {
         certificatePin: String,
         credential: String,
         artifactID: String,
+        transfer: NativeReleaseDownload,
     ): String
 
     external fun downloadRelease(
@@ -61,6 +62,7 @@ internal object NativeQuicClient {
         artifactID: String,
         fileDescriptor: Int,
         maxBytes: Long,
+        transfer: NativeReleaseDownload,
     ): String
 
     external fun listSharedFiles(

@@ -45,6 +45,7 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.time.Instant
+import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
@@ -1804,7 +1805,10 @@ class MainActivity : Activity() {
             ))
             return
         }
+        val activeDownload = ReleaseInstaller.activeDownload
+        val installer = ReleaseInstaller(applicationContext)
         for (release in releases) {
+            val transfer = activeDownload?.takeIf { it.artifactID == release.artifact.id }
             val content = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(18), dp(18), dp(18), dp(18))
@@ -1818,6 +1822,10 @@ class MainActivity : Activity() {
                     append(release.artifact.versionCode)
                     append(") — ")
                     append(release.state)
+                    if (release.state == ReleaseRepository.STATE_DOWNLOADING && transfer != null) {
+                        append(" · ")
+                        append(getString(R.string.release_download_progress, transfer.percent))
+                    }
                     if (release.artifact.packageName == BuildConfig.APPLICATION_ID) {
                         append("\n")
                         append(getString(R.string.self_update_warning))
@@ -1837,65 +1845,62 @@ class MainActivity : Activity() {
                 setTextIsSelectable(true)
             })
             content.addGap(16)
-            when (release.state) {
-                ReleaseRepository.STATE_PENDING,
-                ReleaseRepository.STATE_DISMISSED -> content.addView(primaryActionButton(R.string.download_release).apply {
-                    setOnClickListener {
-                        isEnabled = false
-                        ReleaseInstaller(this@MainActivity).download(release.artifact.id) { result ->
-                            runOnUiThread {
-                                updateStatus(result.fold(
-                                    onSuccess = { getString(R.string.release_downloaded) },
-                                    onFailure = { getString(R.string.release_failed, it.message ?: "unknown error") },
-                                ))
-                                refreshReleases()
-                            }
-                        }
-                    }
-                }, matchWidth())
-                ReleaseRepository.STATE_DOWNLOADED,
-                ReleaseRepository.STATE_INSTALLING,
-                ReleaseRepository.STATE_FAILED -> content.addView(primaryActionButton(R.string.install_release).apply {
-                    if (release.tempPath == null) {
-                        setText(R.string.download_release)
+            when {
+                release.state == ReleaseRepository.STATE_DOWNLOADING && transfer != null ->
+                    content.addView(primaryActionButton(R.string.cancel_release_download).apply {
+                        isEnabled = !transfer.isCancelled()
                         setOnClickListener {
                             isEnabled = false
-                            ReleaseInstaller(this@MainActivity).download(release.artifact.id) { result ->
+                            installer.cancelDownload(release.artifact.id)
+                        }
+                    }, matchWidth())
+                release.state == ReleaseRepository.STATE_PENDING ||
+                    release.state == ReleaseRepository.STATE_DISMISSED ||
+                    (release.state == ReleaseRepository.STATE_FAILED && release.tempPath == null) ->
+                    content.addView(primaryActionButton(R.string.download_release).apply {
+                        isEnabled = activeDownload == null
+                        setOnClickListener {
+                            isEnabled = false
+                            val started = installer.download(release.artifact.id) { result ->
                                 runOnUiThread {
+                                    if (isDestroyed) return@runOnUiThread
                                     updateStatus(result.fold(
                                         onSuccess = { getString(R.string.release_downloaded) },
-                                        onFailure = { getString(R.string.release_failed, it.message ?: "unknown error") },
+                                        onFailure = {
+                                            val message = it.message ?: it.javaClass.simpleName
+                                            if (it is CancellationException) message
+                                            else getString(R.string.release_failed, message)
+                                        },
                                     ))
-                                    refreshReleases()
                                 }
                             }
+                            if (!started) refreshReleases()
                         }
-                        return@apply
-                    }
-                    setText(
+                    }, matchWidth())
+                release.tempPath != null && release.state in INSTALLABLE_RELEASE_STATES ->
+                    content.addView(primaryActionButton(
                         if (release.artifact.packageName == BuildConfig.APPLICATION_ID) {
                             R.string.install_migi_update
                         } else {
                             R.string.install_release
                         },
-                    )
-                    setOnClickListener {
-                        val installer = ReleaseInstaller(this@MainActivity)
-                        if (!packageManager.canRequestPackageInstalls()) {
-                            startActivity(installer.unknownSourcesSettingsIntent())
-                            updateStatus(R.string.allow_unknown_source)
-                            return@setOnClickListener
+                    ).apply {
+                        setOnClickListener {
+                            if (!packageManager.canRequestPackageInstalls()) {
+                                startActivity(installer.unknownSourcesSettingsIntent())
+                                updateStatus(R.string.allow_unknown_source)
+                                return@setOnClickListener
+                            }
+                            isEnabled = false
+                            installer.install(this@MainActivity, release.artifact.id) { result ->
+                                updateStatus(result.fold(
+                                    onSuccess = { getString(R.string.install_submitted) },
+                                    onFailure = { getString(R.string.release_failed, it.message ?: "unknown error") },
+                                ))
+                                refreshReleases()
+                            }
                         }
-                        isEnabled = false
-                        installer.install(this@MainActivity, release.artifact.id) { result ->
-                            updateStatus(result.fold(
-                                onSuccess = { getString(R.string.install_submitted) },
-                                onFailure = { getString(R.string.release_failed, it.message ?: "unknown error") },
-                            ))
-                            refreshReleases()
-                        }
-                    }
-                }, matchWidth())
+                    }, matchWidth())
             }
             val item = MaterialCardView(this).apply {
                 applyMigiCard(radiusDp = 20)
@@ -2002,7 +2007,7 @@ class MainActivity : Activity() {
                         .putString(KEY_CERTIFICATE_PIN, invitation.pin)
                         .commit(),
                 ) { "Failed to save paired server" }
-                ReleaseRepository(this).use { it.resetForPairing() }
+                ReleaseInstaller(applicationContext).resetForPairing()
                 PlaybackQueueRepository(this).reset()
                 VideoLibrary(this).reset()
                 PlaybackMediaCache(this).clear()
@@ -2099,6 +2104,11 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        private val INSTALLABLE_RELEASE_STATES = setOf(
+            ReleaseRepository.STATE_DOWNLOADED,
+            ReleaseRepository.STATE_INSTALLING,
+            ReleaseRepository.STATE_FAILED,
+        )
         const val PREFERENCES = "migi"
         const val KEY_ENDPOINT = "endpoint"
         const val KEY_CERTIFICATE_PIN = "certificate_pin"

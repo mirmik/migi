@@ -116,6 +116,10 @@
     <string name="file_selection_cancelled">Selection cancelled</string>
     <string name="releases_empty">No pending releases</string>
     <string name="download_release">Download and verify</string>
+    <string name="cancel_release_download">Cancel download</string>
+    <string name="release_download_progress">%1$d%%</string>
+    <string name="release_download_cancelled">Download cancelled. Try again.</string>
+    <string name="release_download_interrupted">Download interrupted. Try again.</string>
     <string name="install_release">Install</string>
     <string name="install_migi_update">Install Migi update</string>
     <string name="self_update_warning">Migi self-update — Android will stop and replace this app. Keep the known-good APK for manual recovery.</string>
