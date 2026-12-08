@@ -113,6 +113,10 @@ func (b *Broker) ListDevices(ctx context.Context) ([]DeviceInfo, error) {
 	return b.journal.ListDevices(ctx)
 }
 
+func (b *Broker) RecordDeviceAppVersion(ctx context.Context, deviceID string, tokenHash []byte, version DeviceAppVersion) error {
+	return b.journal.RecordDeviceAppVersion(ctx, deviceID, tokenHash, version)
+}
+
 func (b *Broker) CreateAgentToken(ctx context.Context, tokenID, name string, tokenHash []byte) error {
 	return b.journal.CreateAgentToken(ctx, tokenID, name, tokenHash)
 }

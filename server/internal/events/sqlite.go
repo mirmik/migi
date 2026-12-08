@@ -76,6 +76,12 @@ CREATE TABLE IF NOT EXISTS devices (
     last_seen_at TEXT NOT NULL,
     revoked_at TEXT
 );
+CREATE TABLE IF NOT EXISTS device_app_versions (
+    device_id TEXT PRIMARY KEY REFERENCES devices(device_id) ON DELETE CASCADE,
+    package_name TEXT NOT NULL,
+    version_code INTEGER NOT NULL CHECK (version_code > 0),
+    version_name TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS agent_tokens (
     token_id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -445,6 +451,9 @@ ON CONFLICT(device_id) DO UPDATE SET
 	if err != nil {
 		return fmt.Errorf("store device credential: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM device_app_versions WHERE device_id = ?`, deviceID); err != nil {
+		return fmt.Errorf("reset device app version on pairing: %w", err)
+	}
 	_, err = tx.ExecContext(ctx, `
 INSERT INTO device_acks(device_id, through_id, updated_at)
 VALUES(?, COALESCE((SELECT max(id) FROM events), 0), ?)
@@ -505,9 +514,11 @@ func (j *SQLiteJournal) RevokeDevice(ctx context.Context, deviceID string) error
 func (j *SQLiteJournal) ListDevices(ctx context.Context) ([]DeviceInfo, error) {
 	rows, err := j.db.QueryContext(ctx, `
 SELECT d.device_id, d.name, d.created_at, d.last_seen_at, d.revoked_at,
-       coalesce(a.through_id, 0)
+       coalesce(a.through_id, 0), coalesce(v.package_name, ''),
+       coalesce(v.version_code, 0), coalesce(v.version_name, '')
 FROM devices d
 LEFT JOIN device_acks a ON a.device_id = d.device_id
+LEFT JOIN device_app_versions v ON v.device_id = d.device_id
 ORDER BY d.created_at, d.device_id`)
 	if err != nil {
 		return nil, fmt.Errorf("list devices: %w", err)
@@ -518,7 +529,8 @@ ORDER BY d.created_at, d.device_id`)
 		var device DeviceInfo
 		var createdAt, lastSeenAt string
 		var revokedAt sql.NullString
-		if err := rows.Scan(&device.ID, &device.Name, &createdAt, &lastSeenAt, &revokedAt, &device.AckThrough); err != nil {
+		if err := rows.Scan(&device.ID, &device.Name, &createdAt, &lastSeenAt, &revokedAt, &device.AckThrough,
+			&device.AppVersion.Package, &device.AppVersion.Code, &device.AppVersion.Name); err != nil {
 			return nil, fmt.Errorf("scan device: %w", err)
 		}
 		device.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt)
@@ -542,6 +554,23 @@ ORDER BY d.created_at, d.device_id`)
 		return nil, fmt.Errorf("iterate devices: %w", err)
 	}
 	return devices, nil
+}
+
+func (j *SQLiteJournal) RecordDeviceAppVersion(ctx context.Context, deviceID string, tokenHash []byte, version DeviceAppVersion) error {
+	if version.Code == 0 {
+		_, err := j.db.ExecContext(ctx, `
+DELETE FROM device_app_versions WHERE device_id IN (
+    SELECT device_id FROM devices WHERE device_id = ? AND token_hash = ? AND revoked_at IS NULL
+)`, deviceID, tokenHash)
+		return err
+	}
+	_, err := j.db.ExecContext(ctx, `
+INSERT INTO device_app_versions (device_id, package_name, version_code, version_name)
+SELECT device_id, ?, ?, ? FROM devices WHERE device_id = ? AND token_hash = ? AND revoked_at IS NULL
+ON CONFLICT(device_id) DO UPDATE SET package_name = excluded.package_name,
+    version_code = excluded.version_code, version_name = excluded.version_name
+`, version.Package, version.Code, version.Name, deviceID, tokenHash)
+	return err
 }
 
 func (j *SQLiteJournal) Stats(ctx context.Context) (ServerStats, error) {

@@ -15,12 +15,16 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/mirmik/migi/server/internal/admin"
 	"github.com/mirmik/migi/server/internal/apkinspect"
@@ -55,6 +59,7 @@ func run() error {
 	ingestListen := flag.String("ingest-listen", "127.0.0.1:8787", "trusted local TCP address for event submission")
 	agentListen := flag.String("agent-listen", "", "TLS/TCP address for authenticated agent events, files, and media; empty disables it")
 	adminListen := flag.String("admin-listen", "127.0.0.1:8788", "local TCP address for the administration UI; empty disables it")
+	adminListenRetry := flag.Duration("admin-listen-retry", 0, "retry interval while the configured admin IP is unavailable; zero fails immediately")
 	publicEndpoint := flag.String("public-endpoint", "", "default public https://host[:port] for pairing invitations")
 	agentEndpoint := flag.String("agent-endpoint", "", "public https://host[:port] advertised to agent hooks")
 	databasePath := flag.String("db", "migi.db", "SQLite event journal path")
@@ -80,6 +85,8 @@ func run() error {
 	if *cert == "" || *key == "" {
 		return errors.New("-cert and -key are required")
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	journal, err := events.OpenSQLite(*databasePath)
 	if err != nil {
@@ -232,6 +239,7 @@ func run() error {
 		}
 	}
 	var adminServer *http.Server
+	var adminListener net.Listener
 	if *adminListen != "" {
 		var agentRequest func(context.Context, string, string, any, any) (int, error)
 		if voice != nil && voice.config.AgentURL != "" {
@@ -262,6 +270,15 @@ func run() error {
 			IdleTimeout:       30 * time.Second,
 			MaxHeaderBytes:    16 << 10,
 		}
+		var config net.ListenConfig
+		adminListener, err = listenForAdmin(ctx, *adminListen, *adminListenRetry, config.Listen)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("listen for administration UI: %w", err)
+		}
+		defer adminListener.Close()
 	}
 
 	serverErrors := make(chan error, 4)
@@ -282,12 +299,10 @@ func run() error {
 	if adminServer != nil {
 		go func() {
 			slog.Info("starting local administration UI", "address", *adminListen)
-			serverErrors <- adminServer.ListenAndServe()
+			serverErrors <- adminServer.Serve(adminListener)
 		}()
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	if voice != nil {
 		voiceCtx, cancelVoice := context.WithCancel(ctx)
 		voiceDone := make(chan struct{})
@@ -307,11 +322,12 @@ func run() error {
 			serveErr = nil
 		}
 	}
+	stop()
 
+	quicErr := shutdownPublicQUIC(&quicServer)
 	shutdownContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	ingestErr := ingestServer.Shutdown(shutdownContext)
-	quicErr := quicServer.Shutdown(shutdownContext)
 	var adminErr error
 	if adminServer != nil {
 		adminErr = adminServer.Shutdown(shutdownContext)
@@ -321,6 +337,41 @@ func run() error {
 		agentErr = agentServer.Shutdown(shutdownContext)
 	}
 	return errors.Join(serveErr, ingestErr, quicErr, agentErr, adminErr)
+}
+
+func listenForAdmin(
+	ctx context.Context,
+	address string,
+	retry time.Duration,
+	listen func(context.Context, string, string) (net.Listener, error),
+) (net.Listener, error) {
+	for {
+		listener, err := listen(ctx, "tcp", address)
+		if retry <= 0 || !errors.Is(err, syscall.EADDRNOTAVAIL) {
+			return listener, err
+		}
+		slog.Info("waiting for administration IP", "address", address, "retry", retry)
+		timer := time.NewTimer(retry)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func shutdownPublicQUIC(server *http3.Server) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	err := server.Shutdown(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		// http3.Shutdown closes every outstanding connection at the deadline.
+		// Event streams normally remain open until the connection closes.
+		slog.Info("closed remaining QUIC connections after drain period")
+		return nil
+	}
+	return err
 }
 
 func newPublicQUICConfig() *quic.Config {
@@ -666,6 +717,14 @@ func streamHandler(broker *events.Broker) http.HandlerFunc {
 			http.Error(w, "event journal is unavailable", http.StatusInternalServerError)
 			return
 		}
+		report := r.Header.Get("X-Migi-App-Version")
+		version := parseDeviceAppVersion(report)
+		if report != "" && version.Code == 0 {
+			slog.Warn("ignored malformed device app version", "device_id", device.ID)
+		}
+		if err := broker.RecordDeviceAppVersion(r.Context(), device.ID, device.TokenHash[:], version); err != nil {
+			slog.Warn("failed to record device app version", "device_id", device.ID, "error", err)
+		}
 
 		flusher, ok := w.(http.Flusher)
 		if !ok {
@@ -787,6 +846,25 @@ func streamHandler(broker *events.Broker) http.HandlerFunc {
 			}
 		}
 	}
+}
+
+var androidPackageName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
+
+func parseDeviceAppVersion(header string) events.DeviceAppVersion {
+	fields := strings.SplitN(header, ";", 3)
+	if len(fields) != 3 || len(fields[0]) > 255 || !androidPackageName.MatchString(fields[0]) {
+		return events.DeviceAppVersion{}
+	}
+	code, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil || code <= 0 || code > 2_100_000_000 {
+		return events.DeviceAppVersion{}
+	}
+	name, err := url.QueryUnescape(fields[2])
+	if err != nil || len(name) > 256 || !utf8.ValidString(name) || strings.TrimSpace(name) == "" ||
+		strings.ContainsFunc(name, unicode.IsControl) {
+		return events.DeviceAppVersion{}
+	}
+	return events.DeviceAppVersion{Package: fields[0], Code: code, Name: name}
 }
 
 func eventForDevice(

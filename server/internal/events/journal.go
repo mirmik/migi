@@ -43,6 +43,13 @@ type DeviceInfo struct {
 	LastSeenAt time.Time
 	RevokedAt  *time.Time
 	AckThrough uint64
+	AppVersion DeviceAppVersion
+}
+
+type DeviceAppVersion struct {
+	Package string
+	Code    int64
+	Name    string
 }
 
 type AgentTokenInfo struct {
@@ -136,6 +143,7 @@ type Journal interface {
 	AuthenticateDevice(context.Context, []byte) (string, error)
 	RevokeDevice(context.Context, string) error
 	ListDevices(context.Context) ([]DeviceInfo, error)
+	RecordDeviceAppVersion(context.Context, string, []byte, DeviceAppVersion) error
 	CreateAgentToken(context.Context, string, string, []byte) error
 	AuthenticateAgent(context.Context, string, []byte) (AgentTokenInfo, error)
 	RevokeAgentToken(context.Context, string) error

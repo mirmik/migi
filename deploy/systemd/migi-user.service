@@ -24,6 +24,7 @@ ExecStart=%h/.local/libexec/migi/migi-server \
     -ingest-listen ${MIGI_INGEST_LISTEN} \
     -agent-listen=${MIGI_AGENT_LISTEN} \
     -admin-listen ${MIGI_ADMIN_LISTEN} \
+    -admin-listen-retry 5s \
     -public-endpoint=${MIGI_PUBLIC_ENDPOINT} \
     -agent-endpoint=${MIGI_AGENT_ENDPOINT} \
     -db %S/migi/migi.db \

@@ -26,6 +26,77 @@ const (
 
 type fakeAPKInspector struct{}
 
+func TestReleasePreflightUsesAuthenticatedDeviceVersion(t *testing.T) {
+	broker := newTestBroker(t)
+	deviceToken := pairTestDevice(t, broker, "phone-1")
+	publisherID, publisherToken, publisherHash, err := agentauth.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := broker.CreatePublisherToken(t.Context(), publisherID, "test-publisher", publisherHash[:]); err != nil {
+		t.Fatal(err)
+	}
+	store, err := newReleaseStore(broker, fakeAPKInspector{}, t.TempDir(), 14, 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := newPublicMux(broker)
+	stream := func(token, version string) int {
+		request := httptest.NewRequest(http.MethodGet, "/v1/events", nil)
+		request.ProtoMajor = 3
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("X-Migi-App-Version", version)
+		ctx, cancel := context.WithCancel(request.Context())
+		defer cancel()
+		response := &cancelOnFlush{ResponseRecorder: httptest.NewRecorder(), cancel: cancel}
+		public.ServeHTTP(response, request.WithContext(ctx))
+		return response.Code
+	}
+	preflight := func(token string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodGet, "/v1/releases/preflight", nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		newAgentMuxWithReleases(broker, store, newAgentSecurity()).ServeHTTP(response, request)
+		return response
+	}
+	if response := preflight(deviceToken); response.Code != http.StatusUnauthorized {
+		t.Fatalf("not a publisher: %d", response.Code)
+	}
+	if response := preflight(publisherToken); response.Code != http.StatusOK ||
+		response.Body.String() != "{\"highest_installed_version_code\":0,\"unknown_devices\":1}\n" {
+		t.Fatalf("expected unknown legacy version: HTTP %d %s", response.Code, response.Body)
+	}
+	if code := stream(deviceToken, "dev.migi.app;56;0.16%20stable"); code != http.StatusOK {
+		t.Fatalf("versioned event stream: HTTP %d", code)
+	}
+	devices, err := broker.ListDevices(t.Context())
+	if err != nil || len(devices) != 1 || devices[0].AppVersion != (events.DeviceAppVersion{
+		Package: "dev.migi.app", Code: 56, Name: "0.16 stable",
+	}) {
+		t.Fatalf("version in device list: %#v %v", devices, err)
+	}
+	if response := preflight(publisherToken); response.Code != http.StatusOK ||
+		response.Body.String() != "{\"highest_installed_version_code\":56,\"unknown_devices\":0}\n" {
+		t.Fatalf("expected installed version: HTTP %d %s", response.Code, response.Body)
+	}
+	if code := stream(deviceToken, ""); code != http.StatusOK {
+		t.Fatalf("legacy event stream: HTTP %d", code)
+	}
+	if response := preflight(publisherToken); response.Body.String() != "{\"highest_installed_version_code\":0,\"unknown_devices\":1}\n" {
+		t.Fatalf("legacy stream should clear stale report: %s", response.Body)
+	}
+}
+
+type cancelOnFlush struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (w *cancelOnFlush) Flush() {
+	w.ResponseRecorder.Flush()
+	w.cancel()
+}
+
 func (fakeAPKInspector) Inspect(_ context.Context, path string) (apkinspect.Info, error) {
 	info, err := os.Stat(path)
 	if err != nil {

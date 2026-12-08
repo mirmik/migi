@@ -1,6 +1,7 @@
 package dev.migi.app
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -36,6 +37,7 @@ internal object NativeQuicClient {
         deviceID: String,
         certificatePin: String,
         credential: String,
+        appVersion: String,
         callback: NativeCallbacks,
     ): String?
 
@@ -157,6 +159,7 @@ class EventStreamClient(
     private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val releases = ReleaseRepository(context)
     private val deviceID = DeviceIdentity.get(context)
+    private val appVersion = "${BuildConfig.APPLICATION_ID};${BuildConfig.VERSION_CODE};${Uri.encode(BuildConfig.VERSION_NAME)}"
 
     @Volatile
     private var closed = false
@@ -194,7 +197,7 @@ class EventStreamClient(
         )
         callbacks = runCallbacks
         val error = runCatching {
-            NativeQuicClient.run(endpoint, deviceID, certificatePin, credential, runCallbacks)
+            NativeQuicClient.run(endpoint, deviceID, certificatePin, credential, appVersion, runCallbacks)
         }.getOrElse {
             Log.e(TAG, "Native QUIC client failed", it)
             it.message ?: it.javaClass.simpleName
@@ -211,10 +214,10 @@ class EventStreamClient(
     }
 
     private fun consumeLine(line: String): Long {
-        return runCatching {
+        val event = runCatching {
             val json = JSONObject(line)
             if (json.optString("type") == "heartbeat") return 0
-            val event = AgentEvent(
+            AgentEvent(
                 id = json.getLong("id"),
                 kind = json.getString("kind"),
                 agent = json.optString("agent"),
@@ -229,16 +232,25 @@ class EventStreamClient(
                         versionName = it.getString("version_name"),
                     )
                 },
-            )
+            ).also {
+                require(it.id > 0) { "Invalid event ID" }
+                require(it.kind != RELEASE_EVENT_KIND || it.artifact != null) {
+                    "Release event has no artifact reference"
+                }
+            }
+        }.getOrElse {
+            onState("Ignored malformed event: ${it.message}")
+            return 0
+        }
+        return runCatching {
             val lastID = releases.lastEventID()
             if (event.id <= lastID) return event.id
             if (event.kind == FILTERED_EVENT_KIND) {
                 if (releases.advanceEventCursor(event.id)) event.id else 0
             } else if (event.kind == RELEASE_EVENT_KIND) {
-                require(event.artifact != null) { "Release event has no artifact reference" }
                 releases.recordReleaseAndAdvance(event)
                 runCatching { onEvent(event) }
-                    .onFailure { Log.e(TAG, "Failed to notify for durable release ${event.artifact.id}", it) }
+                    .onFailure { Log.e(TAG, "Failed to notify for durable release event ${event.id}", it) }
                 event.id
             } else {
                 if (event.kind == FILE_EVENT_KIND) {
@@ -253,8 +265,9 @@ class EventStreamClient(
                 if (releases.advanceEventCursor(event.id)) event.id else 0
             }
         }.getOrElse {
-            onState("Ignored malformed event: ${it.message}")
-            0
+            // Stop the stream before a later ACK can cover this failed event.
+            Log.e(TAG, "Failed to process event ${event.id}", it)
+            -1L
         }
     }
 

@@ -191,6 +191,34 @@ func writePublisherUnauthorized(w http.ResponseWriter) {
 	http.Error(w, "invalid or revoked release publisher token", http.StatusUnauthorized)
 }
 
+func (s *releaseStore) migiVersionFloor() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		devices, err := s.broker.ListDevices(r.Context())
+		if err != nil {
+			slog.Error("failed to read installed Migi versions", "error", err)
+			http.Error(w, "installed Migi versions are unavailable", http.StatusInternalServerError)
+			return
+		}
+		var floor struct {
+			HighestInstalled int64 `json:"highest_installed_version_code"`
+			UnknownDevices   int   `json:"unknown_devices"`
+		}
+		for _, device := range devices {
+			if device.RevokedAt != nil {
+				continue
+			}
+			switch {
+			case device.AppVersion.Code == 0:
+				floor.UnknownDevices++
+			case device.AppVersion.Package == "dev.migi.app":
+				floor.HighestInstalled = max(floor.HighestInstalled, device.AppVersion.Code)
+			}
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, floor)
+	}
+}
+
 func (s *releaseStore) publishHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()

@@ -24,6 +24,7 @@ for required in \
     'Group=migi' \
     'UMask=0077' \
     'Restart=on-failure' \
+    '    -admin-listen-retry 5s \' \
     'NoNewPrivileges=yes' \
     'ProtectSystem=strict' \
     'ProtectHome=yes' \
@@ -41,6 +42,7 @@ for required in \
     'ProtectSystem=strict' \
     'ProtectHome=read-only' \
     'MemoryDenyWriteExecute=no' \
+    '    -admin-listen-retry 5s \' \
     'ReadWritePaths=%S/migi' \
     '    -artifact-dir %S/migi/artifacts \' \
     '    -artifact-max-bytes 268435456 \' \

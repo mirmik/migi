@@ -96,6 +96,11 @@ func newAgentMuxWithAllStores(
 			security.publishRequests,
 			releases.authenticatePublisher(releases.publishHandler()),
 		))
+		mux.Handle("GET /v1/releases/preflight", security.rateLimit(
+			"release-preflight",
+			security.publishRequests,
+			releases.authenticatePublisher(releases.migiVersionFloor()),
+		))
 	}
 	if transfers != nil {
 		transfers.routes(mux, func(next http.Handler) http.Handler {

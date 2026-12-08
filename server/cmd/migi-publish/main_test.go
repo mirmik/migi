@@ -1,11 +1,49 @@
 package main
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestPublishChecksInstalledVersion(t *testing.T) {
+	for _, test := range []struct {
+		name                string
+		candidate, observed int64
+		response            string
+		wantErr             string
+	}{
+		{"downgrade", 23, 0, `{"highest_installed_version_code":56,"unknown_devices":0}`, "below installed version code 56"},
+		{"upgrade", 57, 0, `{"highest_installed_version_code":56,"unknown_devices":0}`, ""},
+		{"idempotent retry", 56, 0, `{"highest_installed_version_code":56,"unknown_devices":0}`, ""},
+		{"legacy device", 57, 0, `{"highest_installed_version_code":56,"unknown_devices":1}`, "no installed-version report"},
+		{"observed legacy version", 57, 56, `{"highest_installed_version_code":0,"unknown_devices":1}`, ""},
+		{"observed downgrade", 57, 59, `{"highest_installed_version_code":56,"unknown_devices":1}`, "below installed version code 59"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/v1/releases/preflight" ||
+					r.Header.Get("Authorization") != "Bearer test-publisher" {
+					t.Errorf("unexpected preflight request: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				fmt.Fprint(w, test.response)
+			}))
+			defer server.Close()
+			err := checkMigiVersion(server.Client(), publisherConfig{
+				Endpoint: server.URL + "/v1/releases", Token: "test-publisher",
+			}, test.candidate, test.observed)
+			if test.wantErr == "" && err != nil || test.wantErr != "" && (err == nil || !strings.Contains(err.Error(), test.wantErr)) {
+				t.Fatalf("checkMigiVersion returned %v, want %q", err, test.wantErr)
+			}
+		})
+	}
+}
 
 func TestLoadConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "publisher.json")

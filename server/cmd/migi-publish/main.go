@@ -50,6 +50,8 @@ func run() error {
 	sourceRevision := flag.String("source-revision", "", "source revision")
 	buildID := flag.String("build-id", "", "build identifier")
 	idempotencyKey := flag.String("idempotency-key", "", "stable retry key; defaults to the APK SHA-256")
+	migiVersionCode := flag.Int64("migi-version-code", 0, "check this Migi version code against paired devices before upload")
+	observedVersionCode := flag.Int64("observed-version-code", 0, "highest version code directly checked on devices without reports")
 	flag.Parse()
 	if *configPath == "" || *apkPath == "" {
 		return errors.New("-config and -apk are required")
@@ -57,6 +59,17 @@ func run() error {
 	config, pin, err := loadConfig(*configPath)
 	if err != nil {
 		return err
+	}
+	if *migiVersionCode < 0 || *migiVersionCode > 2_100_000_000 ||
+		*observedVersionCode < 0 || *observedVersionCode > 2_100_000_000 ||
+		(*observedVersionCode != 0 && *migiVersionCode == 0) {
+		return errors.New("invalid Migi version preflight arguments")
+	}
+	client := pinnedClient(pin)
+	if *migiVersionCode > 0 {
+		if err := checkMigiVersion(client, config, *migiVersionCode, *observedVersionCode); err != nil {
+			return err
+		}
 	}
 	apk, err := os.Open(*apkPath)
 	if err != nil {
@@ -91,7 +104,6 @@ func run() error {
 	request.Header.Set("Authorization", "Bearer "+config.Token)
 	request.Header.Set("Idempotency-Key", *idempotencyKey)
 	request.Header.Set("Content-Type", contentType)
-	client := pinnedClient(pin)
 	response, err := client.Do(request)
 	if err != nil {
 		return fmt.Errorf("upload release: %w", err)
@@ -113,6 +125,48 @@ func run() error {
 	}
 	_, err = os.Stdout.Write(result)
 	return err
+}
+
+func checkMigiVersion(client *http.Client, config publisherConfig, candidate, observed int64) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, config.Endpoint+"/preflight", nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+config.Token)
+	response, err := client.Do(request)
+	if err != nil {
+		return fmt.Errorf("check installed Migi versions: %w", err)
+	}
+	defer response.Body.Close()
+	floor := observed
+	switch response.StatusCode {
+	case http.StatusOK:
+		var versions struct {
+			HighestInstalled *int64 `json:"highest_installed_version_code"`
+			UnknownDevices   *int   `json:"unknown_devices"`
+		}
+		decoder := json.NewDecoder(io.LimitReader(response.Body, maxResponseBytes))
+		if err := decoder.Decode(&versions); err != nil || versions.HighestInstalled == nil ||
+			versions.UnknownDevices == nil || *versions.HighestInstalled < 0 || *versions.UnknownDevices < 0 {
+			return errors.New("invalid installed-version response")
+		}
+		floor = max(floor, *versions.HighestInstalled)
+		if *versions.UnknownDevices > 0 && observed == 0 {
+			return fmt.Errorf("%d paired device(s) have no installed-version report; check their installed Migi and supply --observed-version-code", *versions.UnknownDevices)
+		}
+	case http.StatusNotFound:
+		if observed == 0 {
+			return errors.New("server lacks installed-version reports; check the installed Migi version and supply --observed-version-code")
+		}
+	default:
+		return fmt.Errorf("check installed Migi versions: server returned %s", response.Status)
+	}
+	if candidate < floor {
+		return fmt.Errorf("Migi version code %d is below installed version code %d", candidate, floor)
+	}
+	return nil
 }
 
 func loadConfig(path string) (publisherConfig, [sha256.Size]byte, error) {

@@ -132,6 +132,12 @@ current Git revision in the immutable release. Add `--verify-only` to run every
 local build and APK check without uploading. Repeating a successful publication
 of the same APK is idempotent through its content digest.
 
+Before upload, the publisher queries installed Migi versions reported by
+paired phones. A candidate below any reported version is rejected. For phones
+that still use an older client and have no report, check their installed
+version and pass the highest observed code with `--observed-version-code`.
+The Devices screen displays the version reported by each phone.
+
 Before idle testing, grant notification permission in the app and set Samsung
 battery usage for Migi to **Unrestricted**. Once paired, Migi restarts its
 foreground connection after both a package replacement and a completed device

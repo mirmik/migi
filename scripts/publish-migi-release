@@ -7,9 +7,10 @@ migi_notes=
 migi_publisher_config=
 migi_build_id=
 migi_verify_only=0
+migi_observed_version_code=0
 
 usage() {
-	echo "usage: $0 --version-code N --version-name NAME --notes TEXT --publisher-config PATH [--build-id ID] [--verify-only]" >&2
+	echo "usage: $0 --version-code N --version-name NAME --notes TEXT --publisher-config PATH [--build-id ID] [--observed-version-code N] [--verify-only]" >&2
 }
 
 while [ "$#" -gt 0 ]; do
@@ -39,6 +40,11 @@ while [ "$#" -gt 0 ]; do
 			migi_build_id=$2
 			shift 2
 			;;
+		--observed-version-code)
+			[ "$#" -ge 2 ] || { usage; exit 2; }
+			migi_observed_version_code=$2
+			shift 2
+			;;
 		--verify-only)
 			migi_verify_only=1
 			shift
@@ -55,6 +61,13 @@ case "$migi_version_code" in
 esac
 if [ "$migi_version_code" -le 0 ] || [ "$migi_version_code" -gt 2100000000 ]; then
 	echo "--version-code must be between 1 and 2100000000" >&2
+	exit 1
+fi
+case "$migi_observed_version_code" in
+	''|*[!0-9]*) echo "--observed-version-code must be a positive integer" >&2; exit 1 ;;
+esac
+if [ "$migi_observed_version_code" -gt 2100000000 ]; then
+	echo "--observed-version-code must be at most 2100000000" >&2
 	exit 1
 fi
 if [ -z "$migi_version_name" ]; then
@@ -120,6 +133,8 @@ trap 'rm -rf "$migi_publish_tmp"' EXIT HUP INT TERM
 )
 "$migi_publish_tmp/migi-publish" \
 	-config "$migi_publisher_config" \
+	-migi-version-code "$migi_version_code" \
+	-observed-version-code "$migi_observed_version_code" \
 	-apk "$migi_apk" \
 	-notes "$migi_notes" \
 	-source-revision "$migi_source_revision" \

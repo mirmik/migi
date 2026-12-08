@@ -10,12 +10,15 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,6 +27,100 @@ import (
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
+
+func TestShutdownClosesActiveHTTP3EventStream(t *testing.T) {
+	broker := newTestBroker(t)
+	token := pairTestDevice(t, broker, "phone-1")
+	packetConn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer packetConn.Close()
+	server := &http3.Server{
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{testCertificate(t)}},
+		Handler:   newPublicMux(broker),
+	}
+	defer server.Close()
+	serving := make(chan error, 1)
+	go func() { serving <- server.Serve(packetConn) }()
+	transport := &http3.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // Test-only certificate.
+	}
+	defer transport.Close()
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	request, err := http.NewRequest(http.MethodGet, "https://"+packetConn.LocalAddr().String()+"/v1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || broker.SubscriberCount() != 1 {
+		t.Fatalf("active event stream: HTTP %d, subscribers %d", response.StatusCode, broker.SubscriberCount())
+	}
+	if err := shutdownPublicQUIC(server); err != nil {
+		t.Fatalf("graceful shutdown with live event stream: %v", err)
+	}
+	if _, err := response.Body.Read(make([]byte, 1)); !errors.Is(err, io.EOF) &&
+		!errors.Is(err, &http3.Error{Remote: true, ErrorCode: http3.ErrCodeNoError}) {
+		t.Fatalf("event stream should end or receive normal QUIC close: %v", err)
+	}
+	if got := broker.SubscriberCount(); got != 0 {
+		t.Fatalf("event subscribers after shutdown = %d", got)
+	}
+	if err := <-serving; !errors.Is(err, http.ErrServerClosed) {
+		t.Fatalf("serve returned %v", err)
+	}
+}
+
+func TestAdminListenerWaitsOnlyForUnavailableAddress(t *testing.T) {
+	var config net.ListenConfig
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	reject := func(context.Context, string, string) (net.Listener, error) {
+		return nil, syscall.EADDRNOTAVAIL
+	}
+	_, err := listenForAdmin(ctx, "192.0.2.1:0", time.Second, reject)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("missing address should await cancellation: %v", err)
+	}
+	const address = "127.0.0.1:0"
+	attempts := 0
+	listener, err := listenForAdmin(t.Context(), address, time.Millisecond, func(ctx context.Context, network, requested string) (net.Listener, error) {
+		if network != "tcp" || requested != address {
+			t.Fatalf("admin requested an unexpected bind: %s %s", network, requested)
+		}
+		attempts++
+		if attempts < 3 {
+			return nil, syscall.EADDRNOTAVAIL
+		}
+		return config.Listen(ctx, network, requested)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	_, err = listenForAdmin(t.Context(), listener.Addr().String(), time.Second, config.Listen)
+	if !errors.Is(err, syscall.EADDRINUSE) {
+		t.Fatalf("occupied address should fail immediately: %v", err)
+	}
+	server := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})}
+	go server.Serve(listener)
+	defer server.Close()
+	response, err := (&http.Client{Timeout: time.Second}).Get("http://" + listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if attempts != 3 || response.StatusCode != http.StatusNoContent {
+		t.Fatalf("after %d bind attempts, received HTTP %d", attempts, response.StatusCode)
+	}
+}
 
 func TestIngestAcceptsEventsButPublicListenerDoesNot(t *testing.T) {
 	broker := newTestBroker(t)

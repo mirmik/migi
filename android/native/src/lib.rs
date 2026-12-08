@@ -14,6 +14,7 @@ use url::Url;
 
 const MAX_DATAGRAM_SIZE: usize = 1350;
 const CALLBACK_POLL: Duration = Duration::from_millis(100);
+const EVENT_STREAM_STARTUP_TIMEOUT: Duration = Duration::from_secs(4);
 
 unsafe extern "C" {
     fn dup(oldfd: RawFd) -> RawFd;
@@ -29,6 +30,7 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_run(
     device_id: JString,
     certificate_pin: JString,
     credential: JString,
+    app_version: JString,
     callback: JObject,
 ) -> jstring {
     let result = (|| -> Result<(), AnyError> {
@@ -36,6 +38,7 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_run(
         let device_id: String = env.get_string(&device_id)?.into();
         let certificate_pin: String = env.get_string(&certificate_pin)?.into();
         let credential: String = env.get_string(&credential)?.into();
+        let app_version: String = env.get_string(&app_version)?.into();
         let expected_pin = parse_pin(&certificate_pin)?;
         validate_token(&credential)?;
         run_client(
@@ -45,6 +48,7 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_run(
             &device_id,
             &expected_pin,
             &credential,
+            &app_version,
         )
     })();
 
@@ -585,6 +589,7 @@ fn run_client(
     device_id: &str,
     expected_pin: &[u8; 32],
     credential: &str,
+    app_version: &str,
 ) -> Result<(), AnyError> {
     let url = Url::parse(endpoint)?;
     if url.scheme() != "https" {
@@ -618,6 +623,9 @@ fn run_client(
     let mut certificate_checked = false;
     let mut event_stream = None;
     let mut response_accepted = false;
+    let response_deadline = Instant::now() + EVENT_STREAM_STARTUP_TIMEOUT;
+    let mut pending_ack = 0;
+    let mut ack: Option<EventAcknowledgement> = None;
     let mut pending = Vec::<u8>::new();
     let mut input = [0_u8; 65_535];
     let mut output = [0_u8; MAX_DATAGRAM_SIZE];
@@ -629,6 +637,14 @@ fn run_client(
             let _ = connection.close(true, 0, b"client stopped");
             flush_packets(&socket, &mut connection, &mut output)?;
             return Ok(());
+        }
+        if !response_accepted && Instant::now() >= response_deadline {
+            let _ = close_short_connection(&socket, &mut connection, &mut output);
+            return Err("timed out waiting for HTTP/3 event stream response".into());
+        }
+        if ack.as_ref().is_some_and(|request| Instant::now() >= request.deadline) {
+            let _ = close_short_connection(&socket, &mut connection, &mut output);
+            return Err("timed out waiting for event acknowledgement".into());
         }
 
         flush_packets(&socket, &mut connection, &mut output)?;
@@ -688,7 +704,8 @@ fn run_client(
         }
 
         if certificate_checked && event_stream.is_none() {
-            let headers = request_headers("GET", &url, "/v1/events", None, Some(credential));
+            let mut headers = request_headers("GET", &url, "/v1/events", None, Some(credential));
+            headers.push(quiche::h3::Header::new(b"x-migi-app-version", app_version.as_bytes()));
             event_stream = Some(
                 h3_connection
                     .as_mut()
@@ -697,7 +714,6 @@ fn run_client(
             );
         }
 
-        let mut acknowledgements = Vec::new();
         if let Some(http3) = h3_connection.as_mut() {
             loop {
                 match http3.poll(&mut connection) {
@@ -722,6 +738,15 @@ fn run_client(
                                     "Connected with h3 (certificate pinned)",
                                 )?;
                             }
+                        } else if let Some(request) = ack.as_mut().filter(|request| request.stream == stream_id) {
+                            let status = header_value(&list, b":status");
+                            if status.as_deref() != Some("204") {
+                                return Err(format!(
+                                    "event acknowledgement returned HTTP {}",
+                                    status.as_deref().unwrap_or("unknown")
+                                ).into());
+                            }
+                            request.accepted = true;
                         }
                     }
                     Ok((stream_id, quiche::h3::Event::Data)) => {
@@ -729,7 +754,7 @@ fn run_client(
                         {
                             if Some(stream_id) == event_stream {
                                 pending.extend_from_slice(&input[..read]);
-                                consume_lines(env, callback, &mut pending, &mut acknowledgements)?;
+                                consume_lines(env, callback, &mut pending, &mut pending_ack)?;
                             }
                         }
                     }
@@ -743,14 +768,38 @@ fn run_client(
                     {
                         return Err(format!("event stream was reset ({code})").into());
                     }
+                    Ok((stream_id, quiche::h3::Event::Finished))
+                        if ack.as_ref().is_some_and(|request| request.stream == stream_id) =>
+                    {
+                        if !ack.take().unwrap().accepted {
+                            return Err("event acknowledgement ended without a response".into());
+                        }
+                    }
+                    Ok((stream_id, quiche::h3::Event::Reset(code)))
+                        if ack.as_ref().is_some_and(|request| request.stream == stream_id) =>
+                    {
+                        return Err(format!("event acknowledgement was reset ({code})").into());
+                    }
                     Ok((_, _)) => {}
                     Err(quiche::h3::Error::Done) => break,
                     Err(error) => return Err(format!("HTTP/3 processing failed: {error:?}").into()),
                 }
             }
 
-            for through in acknowledgements {
-                send_ack(http3, &mut connection, &url, device_id, credential, through)?;
+            // An acknowledgement advances the server's cursor through all earlier events.
+            if ack.is_none() && pending_ack > 0 {
+                match start_ack(http3, &mut connection, &url, device_id, credential, pending_ack) {
+                    Ok(request) => {
+                        ack = Some(request);
+                        pending_ack = 0;
+                    }
+                    Err(quiche::h3::Error::StreamBlocked |
+                        quiche::h3::Error::TransportError(quiche::Error::StreamLimit)) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            if let Some(request) = ack.as_mut() {
+                request.send_body(http3, &mut connection)?;
             }
         }
     }
@@ -1506,26 +1555,57 @@ fn header_value(headers: &[quiche::h3::Header], name: &[u8]) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn send_ack(
+struct EventAcknowledgement {
+    stream: u64,
+    body: String,
+    sent: usize,
+    accepted: bool,
+    deadline: Instant,
+}
+
+impl EventAcknowledgement {
+    fn send_body(
+        &mut self,
+        http3: &mut quiche::h3::Connection,
+        connection: &mut quiche::Connection,
+    ) -> Result<(), quiche::h3::Error> {
+        let remaining = &self.body.as_bytes()[self.sent..];
+        if !remaining.is_empty() {
+            match http3.send_body(connection, self.stream, remaining, true) {
+                Ok(written) => self.sent += written,
+                Err(quiche::h3::Error::Done) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+}
+
+fn start_ack(
     http3: &mut quiche::h3::Connection,
     connection: &mut quiche::Connection,
     url: &Url,
     device_id: &str,
     credential: &str,
     through: i64,
-) -> Result<(), AnyError> {
+) -> Result<EventAcknowledgement, quiche::h3::Error> {
     let body = format!(r#"{{"device_id":"{device_id}","through":{through}}}"#);
     let headers = request_headers("POST", url, "/v1/ack", Some(body.len()), Some(credential));
     let stream = http3.send_request(connection, &headers, false)?;
-    http3.send_body(connection, stream, body.as_bytes(), true)?;
-    Ok(())
+    Ok(EventAcknowledgement {
+        stream,
+        body,
+        sent: 0,
+        accepted: false,
+        deadline: Instant::now() + Duration::from_secs(15),
+    })
 }
 
 fn consume_lines(
     env: &mut JNIEnv,
     callback: &JObject,
     pending: &mut Vec<u8>,
-    acknowledgements: &mut Vec<i64>,
+    acknowledge_through: &mut i64,
 ) -> Result<(), AnyError> {
     while let Some(newline) = pending.iter().position(|byte| *byte == b'\n') {
         let mut bytes: Vec<u8> = pending.drain(..=newline).collect();
@@ -1538,7 +1618,7 @@ fn consume_lines(
         }
         let line = String::from_utf8(bytes)?;
         let java_line = env.new_string(line)?;
-        let java_line_object = JObject::from(java_line);
+        let java_line_object = env.auto_local(JObject::from(java_line));
         let through = env
             .call_method(
                 callback,
@@ -1547,9 +1627,10 @@ fn consume_lines(
                 &[JValue::Object(&java_line_object)],
             )?
             .j()?;
-        if through > 0 {
-            acknowledgements.push(through);
+        if through < 0 {
+            return Err("could not persist event cursor".into());
         }
+        *acknowledge_through = (*acknowledge_through).max(through);
     }
     Ok(())
 }
