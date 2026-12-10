@@ -10,6 +10,12 @@
       {{if .FilesEnabled}}
       <p>Share a temporary file with paired phones and agents. Maximum file size: {{formatBytes .MaxFileBytes}}.</p>
       <form class="file-upload" data-limit="{{.MaxFileBytes}}" method="post" action="../files" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><label>File<input type="file" name="file" required></label><button type="submit">Share file</button><span role="status"></span></form>
+      <form class="file-retention" method="post" action="retention">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <label>Retention period<input type="text" name="ttl" value="{{.FileTTL}}" aria-describedby="file-retention-help" required></label>
+        <button type="submit">Save retention</button>
+      </form>
+      <p class="muted" id="file-retention-help">Applies to new uploads. Enter a duration such as 168h for 7 days.</p>
       {{if .Files}}
       <ul class="file-list" aria-label="Shared files">
         {{range .Files}}

@@ -182,11 +182,16 @@ Open `http://127.0.0.1:8788/admin/`. The relevant network values are independent
 | `-file-dir` | filesystem | Temporary shared-file storage and staging directory |
 | `-file-max-bytes` | bytes | Maximum accepted shared file (default 4 GiB) |
 | `-file-total-bytes` | bytes | Aggregate shared-file limit, including uploads in progress (default 16 GiB) |
-| `-file-ttl` | duration | Retention from upload time (default 30 days) |
+| `-file-ttl` | duration | Retention from upload time before a web-panel override is saved (default 30 days) |
 | `-media-dir` | filesystem | Private media catalog, saved-playlist metadata, directly uploaded content, and upload staging directory; origin content is not retained |
 | `-media-max-bytes` | bytes | Maximum accepted media object (default 256 MiB; artwork has an additional 8 MiB limit) |
 | `-media-total-bytes` | bytes | Aggregate directly uploaded playback-media limit (default 4 GiB) |
 | `-media-ttl` | duration | Unreferenced directly uploaded media retention from upload time (default 30 days; saved playlists pin these uploads) |
+
+The **Files** page in the administration panel lets you save a retention
+period, such as `168h` for seven days. It takes effect immediately for new
+uploads from all clients and persists in the file storage directory across
+restarts. Existing uploads keep their original expiration dates.
 
 For example, a router can forward public UDP `10443` to server UDP `8443`; in
 that case use `-listen :8443` and

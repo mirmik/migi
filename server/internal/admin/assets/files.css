@@ -4,6 +4,7 @@
 .file-upload { margin-bottom: 22px; }
 .file-upload label { min-width: 0; max-width: 100%; }
 .file-upload input { width: 100%; min-width: 0; }
+.file-retention input[name="ttl"] { width: 12ch; }
 .file-list { list-style: none; padding: 0; margin: 0; }
 .file-row { display: grid; grid-template-columns: 80px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 16px 0; border-top: 1px solid #293245; }
 .file-info { min-width: 0; }

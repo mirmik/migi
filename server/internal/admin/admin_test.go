@@ -25,6 +25,7 @@ type fakeFileExchange struct {
 	files      []SharedFile
 	content    map[string][]byte
 	max        int64
+	ttl        time.Duration
 }
 
 func (f *fakeFileExchange) SharedFileThumbnail(ctx context.Context, id string) ([]byte, error) {
@@ -92,6 +93,15 @@ func (f *fakeFileExchange) OpenSharedFile(
 
 func (f *fakeFileExchange) MaxSharedFileBytes() int64 {
 	return f.max
+}
+
+func (f *fakeFileExchange) SharedFileTTL() time.Duration {
+	return f.ttl
+}
+
+func (f *fakeFileExchange) SetSharedFileTTL(ttl time.Duration) error {
+	f.ttl = ttl
+	return nil
 }
 
 func TestDashboardAndPairing(t *testing.T) {

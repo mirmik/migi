@@ -67,6 +67,8 @@ type FileExchange interface {
 	OpenSharedFile(context.Context, string) (SharedFile, io.ReadCloser, error)
 	SharedFileThumbnail(context.Context, string) ([]byte, error)
 	MaxSharedFileBytes() int64
+	SharedFileTTL() time.Duration
+	SetSharedFileTTL(time.Duration) error
 }
 
 var (
@@ -104,6 +106,7 @@ type pageData struct {
 	Files                  []SharedFile
 	FilesEnabled           bool
 	MaxFileBytes           int64
+	FileTTL                time.Duration
 	ActiveStreams          int
 	Pairing                *pairingView
 	AgentCredential        *agentCredentialView
@@ -233,6 +236,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /admin/publishers/create", h.createPublisherToken)
 	mux.HandleFunc("POST /admin/publishers/revoke", h.revokePublisherToken)
 	mux.HandleFunc("POST /admin/files", h.uploadFile)
+	mux.HandleFunc("POST /admin/files/retention", h.setFileRetention)
 	mux.HandleFunc("GET /admin/files/{fileID}/content", h.downloadFile)
 	mux.HandleFunc("GET /admin/files/{fileID}/preview", h.previewImage)
 	mux.HandleFunc("GET /admin/files/{fileID}/thumbnail", h.fileThumbnail)
@@ -278,6 +282,27 @@ func (h *Handler) agentMessage(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		slog.Error("failed to render agent response", "error", err, "message_id", id)
 	}
+}
+
+func (h *Handler) setFileRetention(w http.ResponseWriter, r *http.Request) {
+	if !h.validForm(w, r) {
+		return
+	}
+	if h.config.Files == nil {
+		http.Error(w, "file exchange is disabled", http.StatusServiceUnavailable)
+		return
+	}
+	ttl, err := time.ParseDuration(strings.TrimSpace(r.PostForm.Get("ttl")))
+	if err != nil || ttl <= 0 {
+		h.renderPage(w, r, "files.html", nil, nil, nil, "Enter a positive duration, for example 168h for 7 days.", http.StatusBadRequest)
+		return
+	}
+	if err := h.config.Files.SetSharedFileTTL(ttl); err != nil {
+		slog.Error("failed to save shared file TTL", "error", err)
+		h.renderPage(w, r, "files.html", nil, nil, nil, "Could not save the retention period.", http.StatusInternalServerError)
+		return
+	}
+	h.redirectTo(w, "./", "Retention period saved")
 }
 
 func (h *Handler) uploadFile(w http.ResponseWriter, r *http.Request) {
@@ -748,8 +773,10 @@ func (h *Handler) renderPage(
 	}
 	var files []SharedFile
 	var maxFileBytes int64
+	var fileTTL time.Duration
 	if h.config.Files != nil {
 		maxFileBytes = h.config.Files.MaxSharedFileBytes()
+		fileTTL = h.config.Files.SharedFileTTL()
 		files, err = h.config.Files.ListSharedFiles(r.Context())
 		if err != nil {
 			http.Error(w, "failed to list shared files", http.StatusInternalServerError)
@@ -776,6 +803,7 @@ func (h *Handler) renderPage(
 		Files:                  files,
 		FilesEnabled:           h.config.Files != nil,
 		MaxFileBytes:           maxFileBytes,
+		FileTTL:                fileTTL,
 		ActiveStreams:          h.config.Broker.SubscriberCount(),
 		Pairing:                pairing,
 		AgentCredential:        agentCredential,

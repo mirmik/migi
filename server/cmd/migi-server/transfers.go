@@ -29,6 +29,7 @@ const (
 	defaultTransferMaxBytes   = int64(4 << 30)
 	defaultTransferTotalBytes = int64(16 << 30)
 	defaultTransferTTL        = 30 * 24 * time.Hour
+	transferTTLFilename       = ".file-ttl"
 	maxTransferNameBytes      = 255
 	maxTransferCount          = 512
 )
@@ -84,10 +85,53 @@ func newTransferStore(
 		broker: broker, root: absolute, staging: staging,
 		maxBytes: maxBytes, totalBytes: totalBytes, ttl: ttl,
 	}
+	savedTTL, err := os.ReadFile(filepath.Join(absolute, transferTTLFilename))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read saved shared file TTL: %w", err)
+	}
+	if err == nil {
+		ttl, err := time.ParseDuration(strings.TrimSpace(string(savedTTL)))
+		if err != nil || ttl <= 0 {
+			return nil, errors.New("saved shared file TTL must be a positive duration")
+		}
+		store.ttl = ttl
+	}
 	if err := store.reconcile(); err != nil {
 		return nil, err
 	}
 	return store, nil
+}
+
+func (s *transferStore) SharedFileTTL() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ttl
+}
+
+func (s *transferStore) SetSharedFileTTL(ttl time.Duration) error {
+	if ttl <= 0 {
+		return errors.New("shared file TTL must be positive")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	temp, err := os.CreateTemp(s.staging, "file-ttl-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	_, writeErr := fmt.Fprintln(temp, ttl)
+	if writeErr == nil {
+		writeErr = temp.Sync()
+	}
+	if err := errors.Join(writeErr, temp.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(temp.Name(), filepath.Join(s.root, transferTTLFilename)); err != nil {
+		return err
+	}
+	s.ttl = ttl
+	return nil
 }
 
 func (s *transferStore) reconcile() error {

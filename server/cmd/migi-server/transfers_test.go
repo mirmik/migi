@@ -11,14 +11,88 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mirmik/migi/server/internal/admin"
 	"github.com/mirmik/migi/server/internal/agentauth"
 )
+
+func TestAdminFileRetentionPersistsForNewUploads(t *testing.T) {
+	broker := newTestBroker(t)
+	root := t.TempDir()
+	store, err := newTransferStore(broker, root, 1024, 4096, defaultTransferTTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload := func(s *transferStore, name string) admin.SharedFile {
+		t.Helper()
+		file, err := s.ShareFile(t.Context(), name, "text/plain", "test", strings.NewReader("a"), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	original := upload(store, "original.txt")
+	panel, err := admin.New(admin.Config{Broker: broker, Files: store, CertificateFingerprint: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := panel.Routes()
+	page := httptest.NewRecorder()
+	routes.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/admin/files/", nil))
+	token := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(page.Body.String())
+	if page.Code != http.StatusOK || len(token) != 2 ||
+		!strings.Contains(page.Body.String(), `name="ttl" value="720h0m0s"`) {
+		t.Fatalf("unexpected files page: %d %s", page.Code, page.Body)
+	}
+	for _, test := range []struct {
+		token string
+		ttl   string
+		code  int
+	}{
+		{"wrong", "168h", http.StatusForbidden},
+		{token[1], "0h", http.StatusBadRequest},
+		{token[1], "168h", http.StatusSeeOther},
+	} {
+		form := url.Values{"csrf_token": {test.token}, "ttl": {test.ttl}}
+		request := httptest.NewRequest(http.MethodPost, "/admin/files/retention", strings.NewReader(form.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response := httptest.NewRecorder()
+		routes.ServeHTTP(response, request)
+		if response.Code != test.code {
+			t.Fatalf("saving retention %q returned %d, want %d", test.ttl, response.Code, test.code)
+		}
+		if test.code == http.StatusSeeOther {
+			location, err := response.Result().Location()
+			if err != nil || request.URL.ResolveReference(location).Path != "/admin/files/" {
+				t.Fatalf("unexpected retention redirect: %v, %v", location, err)
+			}
+		} else if store.SharedFileTTL() != defaultTransferTTL {
+			t.Fatal("rejected form changed retention")
+		}
+	}
+	const wantTTL = 7 * 24 * time.Hour
+	if file := upload(store, "new.txt"); file.ExpiresAt.Sub(file.CreatedAt) != wantTTL {
+		t.Fatalf("new upload has retention %s, want %s", file.ExpiresAt.Sub(file.CreatedAt), wantTTL)
+	}
+	reopened, err := newTransferStore(broker, root, 1024, 4096, defaultTransferTTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened.SharedFileTTL() != wantTTL {
+		t.Fatalf("reopened store has retention %s, want %s", reopened.SharedFileTTL(), wantTTL)
+	}
+	metadata, err := reopened.get(original.ID, time.Now())
+	if err != nil || !metadata.ExpiresAt.Equal(original.ExpiresAt) {
+		t.Fatalf("existing expiration changed to %v: %v", metadata.ExpiresAt, err)
+	}
+}
 
 func TestPublicThumbnailAuthenticationDigestAndExpiry(t *testing.T) {
 	broker := newTestBroker(t)
