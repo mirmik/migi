@@ -9,6 +9,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -19,11 +20,12 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.google.android.material.button.MaterialButton
-import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 
 class HtmlViewerActivity : Activity() {
     private var webView: WebView? = null
+    private var viewerFile: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,18 +35,16 @@ class HtmlViewerActivity : Activity() {
             cacheDir,
             intent.getStringExtra(EXTRA_PATH),
         )
-        val html = runCatching {
-            requireNotNull(temporary) { "Invalid viewer file" }
-            require(temporary.length() in 1..HtmlViewerPolicy.MAX_HTML_BYTES) {
-                "HTML exceeds viewer limit"
-            }
-            temporary.readText(Charsets.UTF_8)
-        }.also {
-            temporary?.delete()
-        }.getOrElse { error ->
-            showError(error.message ?: error.javaClass.simpleName)
+        if (temporary == null) {
+            showError("Invalid viewer file")
             return
         }
+        if (temporary.length() !in 1..HtmlViewerPolicy.MAX_HTML_BYTES) {
+            temporary.delete()
+            showError("HTML exceeds viewer limit")
+            return
+        }
+        viewerFile = temporary
 
         val browser = WebView(this).apply {
             settings.apply {
@@ -63,14 +63,7 @@ class HtmlViewerActivity : Activity() {
             val cookies = CookieManager.getInstance()
             cookies.setAcceptCookie(false)
             cookies.setAcceptThirdPartyCookies(this, false)
-            webViewClient = IsolatedViewerClient()
-            loadDataWithBaseURL(
-                HtmlViewerPolicy.ORIGIN,
-                html,
-                "text/html",
-                Charsets.UTF_8.name(),
-                null,
-            )
+            webViewClient = IsolatedViewerClient(temporary)
         }
         webView = browser
 
@@ -100,6 +93,7 @@ class HtmlViewerActivity : Activity() {
                 setMargins(closeMargin, closeMargin, closeMargin, closeMargin)
             })
         })
+        browser.loadUrl(HtmlViewerPolicy.DOCUMENT_URL)
     }
 
     override fun onDestroy() {
@@ -109,6 +103,7 @@ class HtmlViewerActivity : Activity() {
             destroy()
         }
         webView = null
+        if (isFinishing) viewerFile?.delete()
         super.onDestroy()
     }
 
@@ -139,19 +134,36 @@ class HtmlViewerActivity : Activity() {
         ViewGroup.LayoutParams.WRAP_CONTENT,
     )
 
-    private class IsolatedViewerClient : WebViewClient() {
+    private inner class IsolatedViewerClient(private val file: File) : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
 
         override fun shouldInterceptRequest(
             view: WebView?,
             request: WebResourceRequest?,
         ): WebResourceResponse? {
+            if (request != null && HtmlViewerPolicy.isDocumentRequest(
+                    request.url.toString(), request.method, request.isForMainFrame,
+                )
+            ) {
+                return try {
+                    WebResourceResponse(
+                        "text/html", Charsets.UTF_8.name(), 200, "OK",
+                        mapOf("Cache-Control" to "no-store"), file.inputStream(),
+                    )
+                } catch (_: IOException) {
+                    WebResourceResponse(null, null, 404, "File unavailable", emptyMap(), null)
+                }
+            }
             if (!HtmlViewerPolicy.blocksSubresource(request?.url?.scheme)) return null
-            return WebResourceResponse(
-                "text/plain",
-                Charsets.UTF_8.name(),
-                ByteArrayInputStream(ByteArray(0)),
-            )
+            return WebResourceResponse(null, null, null)
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (request.isForMainFrame && !isFinishing) showError(error.description.toString())
+        }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (request.isForMainFrame && !isFinishing) showError(response.reasonPhrase)
         }
     }
 
@@ -169,8 +181,11 @@ class HtmlViewerActivity : Activity() {
 internal object HtmlViewerPolicy {
     const val CACHE_DIRECTORY = "html-viewer"
     const val FILE_PREFIX = "view-"
-    const val MAX_HTML_BYTES = 16L * 1024 * 1024
-    const val ORIGIN = "https://viewer.invalid/"
+    const val MAX_HTML_BYTES = FileExchangeClient.MAX_FILE_BYTES
+    const val DOCUMENT_URL = "https://viewer.invalid/"
+
+    fun isDocumentRequest(url: String, method: String, mainFrame: Boolean): Boolean =
+        mainFrame && method == "GET" && url == DOCUMENT_URL
 
     fun resolveViewerFile(cacheDirectory: File, rawPath: String?): File? {
         if (rawPath.isNullOrBlank()) return null

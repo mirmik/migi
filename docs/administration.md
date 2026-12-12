@@ -44,7 +44,10 @@ an image over the file list. Click the image to toggle fit/actual size; close wi
 available. SVG and other active documents are not served by the preview route.
 On Android, **View** downloads and verifies the image before opening it inside
 Migi; pinch or double tap to zoom and drag to move. Large images are decoded
-at a bounded resolution. Android file transfers and viewer downloads remain capped at 100 MiB.
+at a bounded resolution. Android verifies the advertised size and SHA-256 when
+saving a file. Saving supports the server's file sizes, subject to available
+device storage. Android uploads and built-in HTML and media viewers accept
+files up to 100 MiB.
 
 The web inbox uses a responsive list with the file name, size and actions
 kept together. **Details** reveals the MIME type, source, upload time and

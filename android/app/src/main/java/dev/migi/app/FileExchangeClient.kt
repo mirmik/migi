@@ -90,7 +90,7 @@ internal class FileExchangeClient(private val context: Context) {
             directoryName = "file-downloads",
             prefix = "download-",
             suffix = ".tmp",
-            maxBytes = MAX_FILE_BYTES,
+            maxBytes = file.size,
         )
         try {
             temporary.inputStream().use { input ->
@@ -107,11 +107,12 @@ internal class FileExchangeClient(private val context: Context) {
 
     fun downloadForViewing(file: SharedFile): File {
         require(file.isViewableHTML()) { "Only HTML files can be opened in Migi" }
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
         File(context.cacheDir, HtmlViewerPolicy.CACHE_DIRECTORY)
             .listFiles()
             ?.filter {
                 it.name.startsWith(HtmlViewerPolicy.FILE_PREFIX) &&
-                    it.name.endsWith(".html")
+                    it.name.endsWith(".html") && it.lastModified() < cutoff
             }
             ?.forEach(File::delete)
         return downloadVerified(
@@ -208,7 +209,8 @@ internal class FileExchangeClient(private val context: Context) {
         suffix: String,
         maxBytes: Long,
     ): File {
-        require(file.size in 1..maxBytes) {
+        require(file.size > 0) { "Invalid shared file size" }
+        require(file.size <= maxBytes) {
             "File exceeds ${maxBytes / (1024 * 1024)} MiB viewer limit"
         }
         val config = config()

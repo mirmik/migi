@@ -40,6 +40,16 @@ class HtmlViewerPolicyTest {
     }
 
     @Test
+    fun servesTheCachedDocumentOnlyForItsMainFrameGet() {
+        val url = HtmlViewerPolicy.DOCUMENT_URL
+        assertTrue(HtmlViewerPolicy.isDocumentRequest(url, "GET", true))
+        assertFalse(HtmlViewerPolicy.isDocumentRequest(url, "GET", false))
+        assertFalse(HtmlViewerPolicy.isDocumentRequest(url, "POST", true))
+        assertFalse(HtmlViewerPolicy.isDocumentRequest("${url}other.html", "GET", true))
+        assertFalse(HtmlViewerPolicy.isDocumentRequest("https://example.com/", "GET", true))
+    }
+
+    @Test
     fun blocksExternalAndPrivilegedSubresources() {
         assertFalse(HtmlViewerPolicy.blocksSubresource("data"))
         assertFalse(HtmlViewerPolicy.blocksSubresource("blob"))
