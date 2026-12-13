@@ -207,7 +207,9 @@ then appends a `file.available` event. Success returns `201 Created`:
 
 The display name never becomes a filesystem path. Storage names are random
 IDs, and expired objects are removed while the store is reconciled or listed.
-The exchange holds at most 512 live objects in addition to its byte limits.
+The total byte quota includes live objects and the declared sizes of uploads
+in progress. If a new upload would exceed that quota, the server returns
+`507 Insufficient Storage` before reading the body.
 
 ```http
 GET /v1/files

@@ -314,6 +314,63 @@ func TestFileUploadLimits(t *testing.T) {
 	}
 }
 
+func TestFileUploadBeyondPreviousCountLimit(t *testing.T) {
+	const existingFiles = 512
+	broker := newTestBroker(t)
+	root := t.TempDir()
+	now := time.Now().UTC()
+	content := []byte("a")
+	existing := transfer{
+		Name: "existing.txt", MIME: "text/plain", Size: int64(len(content)),
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(content)), Source: "test",
+		CreatedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour),
+	}
+	for i := 1; i <= existingFiles; i++ {
+		existing.ID = fmt.Sprintf("%032x", i)
+		metadata, err := json.Marshal(existing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, existing.ID+".blob"), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, existing.ID+".json"), metadata, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := newTransferStore(broker, root, 1, existingFiles+1, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newIngestMuxWithTransfers(broker, store)
+	upload := func() *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/v1/files", bytes.NewReader(content))
+		request.Header.Set("Content-Type", "text/plain")
+		request.Header.Set("X-Migi-Filename", "new.txt")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+	if response := upload(); response.Code != http.StatusCreated {
+		t.Fatalf("upload after %d files returned %d: %s", existingFiles, response.Code, response.Body)
+	}
+	if response := upload(); response.Code != http.StatusInsufficientStorage {
+		t.Fatalf("upload past byte quota returned %d: %s", response.Code, response.Body)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/files", nil))
+	var files []transfer
+	if response.Code != http.StatusOK {
+		t.Fatalf("list returned %d: %s", response.Code, response.Body)
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &files); err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != existingFiles+1 || files[0].Name != "new.txt" {
+		t.Fatalf("expected the new file first in a list of %d files, got %d files", existingFiles+1, len(files))
+	}
+}
+
 func TestQuotaIncludesUnfinishedUploads(t *testing.T) {
 	store, err := newTransferStore(newTestBroker(t), t.TempDir(), 8, 8, time.Hour)
 	if err != nil {

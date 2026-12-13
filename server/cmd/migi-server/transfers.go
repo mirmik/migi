@@ -31,7 +31,6 @@ const (
 	defaultTransferTTL        = 30 * 24 * time.Hour
 	transferTTLFilename       = ".file-ttl"
 	maxTransferNameBytes      = 255
-	maxTransferCount          = 512
 )
 
 var transferIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
@@ -56,7 +55,6 @@ type transferStore struct {
 	maxBytes     int64
 	totalBytes   int64
 	pendingBytes int64
-	pendingFiles int
 	ttl          time.Duration
 }
 
@@ -466,7 +464,6 @@ func (s *transferStore) store(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pendingBytes -= declared
-	s.pendingFiles--
 	if err != nil {
 		return result, err
 	}
@@ -507,9 +504,6 @@ func (s *transferStore) reserveUpload(size int64) error {
 	if err != nil {
 		return err
 	}
-	if len(files)+s.pendingFiles >= maxTransferCount {
-		return errTransferStorageFull
-	}
 	available := s.totalBytes - s.pendingBytes
 	for _, file := range files {
 		available -= file.Size
@@ -518,7 +512,6 @@ func (s *transferStore) reserveUpload(size int64) error {
 		return errTransferStorageFull
 	}
 	s.pendingBytes += size
-	s.pendingFiles++
 	return nil
 }
 
