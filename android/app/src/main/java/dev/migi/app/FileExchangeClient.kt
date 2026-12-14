@@ -170,20 +170,23 @@ internal class FileExchangeClient(private val context: Context) {
         )
     }
 
-    fun downloadMp4ForViewing(file: SharedFile): File {
-        require(file.isViewableMp4()) { "Unsupported MP4 format" }
+    fun downloadMediaForViewing(file: SharedFile): File {
+        val suffix = when {
+            file.isViewableMp4() -> SharedMediaViewerPolicy.VIDEO_SUFFIX
+            file.isPlayableAudio() -> SharedMediaViewerPolicy.AUDIO_SUFFIX
+            else -> error("Unsupported media format")
+        }
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
-        File(context.cacheDir, SharedVideoViewerPolicy.CACHE_DIRECTORY).listFiles()
+        File(context.cacheDir, SharedMediaViewerPolicy.CACHE_DIRECTORY).listFiles()
             ?.filter {
-                it.name.startsWith(SharedVideoViewerPolicy.FILE_PREFIX) &&
-                    it.name.endsWith(SharedVideoViewerPolicy.FILE_SUFFIX) && it.lastModified() < cutoff
+                SharedMediaViewerPolicy.isViewerName(it.name) && it.lastModified() < cutoff
             }
             ?.forEach(File::delete)
         return downloadVerified(
             file = file,
-            directoryName = SharedVideoViewerPolicy.CACHE_DIRECTORY,
-            prefix = SharedVideoViewerPolicy.FILE_PREFIX,
-            suffix = SharedVideoViewerPolicy.FILE_SUFFIX,
+            directoryName = SharedMediaViewerPolicy.CACHE_DIRECTORY,
+            prefix = SharedMediaViewerPolicy.FILE_PREFIX,
+            suffix = suffix,
             maxBytes = MAX_FILE_BYTES,
         )
     }

@@ -26,8 +26,9 @@ import com.google.android.material.button.MaterialButton
 import java.io.File
 
 @OptIn(UnstableApi::class)
-class SharedVideoViewerActivity : Activity() {
+class SharedMediaViewerActivity : Activity() {
     private var temporary: File? = null
+    private val audioOnly get() = temporary?.name?.endsWith(SharedMediaViewerPolicy.AUDIO_SUFFIX) == true
     private var player: ExoPlayer? = null
     private var positionMs = 0L
     private var playWhenReady = true
@@ -38,13 +39,13 @@ class SharedVideoViewerActivity : Activity() {
         super.onCreate(savedInstanceState)
         val name = intent.getStringExtra(EXTRA_NAME).orEmpty().take(255)
         title = name
-        temporary = SharedVideoViewerPolicy.resolveViewerFile(cacheDir, intent.getStringExtra(EXTRA_PATH))
+        temporary = SharedMediaViewerPolicy.resolveViewerFile(cacheDir, intent.getStringExtra(EXTRA_PATH))
         positionMs = savedInstanceState?.getLong(STATE_POSITION) ?: 0L
         playWhenReady = savedInstanceState?.getBoolean(STATE_PLAY_WHEN_READY, true) ?: true
 
         status = TextView(this).apply {
             applyMigiText(16f)
-            setText(R.string.video_viewer_failed)
+            setText(if (audioOnly) R.string.audio_viewer_failed else R.string.video_viewer_failed)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             visibility = View.GONE
         }
@@ -57,15 +58,15 @@ class SharedVideoViewerActivity : Activity() {
                 view.setPadding(dp(16) + bars.left, dp(12) + bars.top, dp(16) + bars.right, dp(12) + bars.bottom)
                 insets
             }
-            addView(LinearLayout(this@SharedVideoViewerActivity).apply {
+            addView(LinearLayout(this@SharedMediaViewerActivity).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(TextView(this@SharedVideoViewerActivity).apply {
+                addView(TextView(this@SharedMediaViewerActivity).apply {
                     text = name
                     applyMigiText(18f)
                     maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(MaterialButton(this@SharedVideoViewerActivity).apply {
+                addView(MaterialButton(this@SharedMediaViewerActivity).apply {
                     setText(R.string.close_video_viewer)
                     isAllCaps = false
                     setOnClickListener { finish() }
@@ -74,6 +75,10 @@ class SharedVideoViewerActivity : Activity() {
             addView(status)
         }
         playerView = (layoutInflater.inflate(R.layout.migi_video_player, content, false) as PlayerView).apply {
+            if (audioOnly) {
+                controllerShowTimeoutMs = 0
+                controllerHideOnTouch = false
+            }
             setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
         }
         content.addView(playerView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -93,7 +98,9 @@ class SharedVideoViewerActivity : Activity() {
         player = active
         playerView.player = active
         active.setAudioAttributes(
-            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(
+                if (audioOnly) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE,
+            ).build(),
             true,
         )
         active.setHandleAudioBecomingNoisy(true)
@@ -106,7 +113,9 @@ class SharedVideoViewerActivity : Activity() {
                 showError()
             }
         })
-        val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setMimeType(MimeTypes.VIDEO_MP4).build()
+        val item = MediaItem.Builder().setUri(Uri.fromFile(file)).apply {
+            if (!audioOnly) setMimeType(MimeTypes.VIDEO_MP4)
+        }.build()
         active.setMediaItem(item, positionMs)
         active.playWhenReady = playWhenReady
         active.prepare()
@@ -148,7 +157,7 @@ class SharedVideoViewerActivity : Activity() {
         private const val STATE_PLAY_WHEN_READY = "playWhenReady"
 
         fun intent(context: Context, name: String, file: File): Intent =
-            Intent(context, SharedVideoViewerActivity::class.java)
+            Intent(context, SharedMediaViewerActivity::class.java)
                 .putExtra(EXTRA_NAME, name)
                 .putExtra(EXTRA_PATH, file.absolutePath)
     }

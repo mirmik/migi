@@ -1550,8 +1550,9 @@ class MainActivity : Activity() {
                         val image = file.isViewableImage()
                         val pdf = file.isViewablePdf()
                         val glb = file.isViewableGlb()
+                        val audio = file.isPlayableAudio()
                         val video = file.isViewableMp4()
-                        val canPreview = glb || pdf || image || video || file.isViewableHTML()
+                        val canPreview = glb || pdf || image || audio || video || file.isViewableHTML()
                         val thumbnail = if (image) ImageView(this).apply {
                             scaleType = ImageView.ScaleType.FIT_CENTER
                             background = roundedDrawable(MigiPalette.surfaceHigh, dp(12).toFloat())
@@ -1602,6 +1603,7 @@ class MainActivity : Activity() {
                                 glb -> R.string.open_glb_file
                                 pdf -> R.string.open_pdf_file
                                 image -> R.string.open_image_file
+                                audio -> R.string.play_audio_file
                                 video -> R.string.play_video_file
                                 else -> R.string.open_html_file
                             }
@@ -1609,6 +1611,7 @@ class MainActivity : Activity() {
                                 glb -> R.string.opening_glb_file
                                 pdf -> R.string.opening_pdf_file
                                 image -> R.string.opening_image_file
+                                audio -> R.string.opening_audio_file
                                 video -> R.string.opening_video_file
                                 else -> R.string.opening_html_file
                             }
@@ -1626,7 +1629,7 @@ class MainActivity : Activity() {
                                                 glb -> client.downloadGlbForViewing(file)
                                                 pdf -> client.downloadPdfForViewing(file)
                                                 image -> client.downloadImageForViewing(file)
-                                                video -> client.downloadMp4ForViewing(file)
+                                                audio || video -> client.downloadMediaForViewing(file)
                                                 else -> client.downloadForViewing(file)
                                             }
                                         }
@@ -1643,7 +1646,7 @@ class MainActivity : Activity() {
                                                         glb -> R.string.glb_file_opened
                                                         pdf -> R.string.pdf_file_opened
                                                         image -> R.string.image_file_opened
-                                                        video -> R.string.video_file_opened
+                                                        audio || video -> R.string.video_file_opened
                                                         else -> R.string.html_file_opened
                                                     }, file.name),
                                                 )
@@ -1652,7 +1655,7 @@ class MainActivity : Activity() {
                                                     glb -> GlbViewerActivity.intent(context, file.name, temporary)
                                                     pdf -> PdfViewerActivity.intent(context, file.name, temporary)
                                                     image -> ImageViewerActivity.intent(context, file.name, temporary)
-                                                    video -> SharedVideoViewerActivity.intent(context, file.name, temporary)
+                                                    audio || video -> SharedMediaViewerActivity.intent(context, file.name, temporary)
                                                     else -> HtmlViewerActivity.intent(context, file.name, temporary)
                                                 }
                                                 startActivity(intent)
