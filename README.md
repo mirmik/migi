@@ -110,10 +110,15 @@ paired phones.
 
 Android Home shows recent final responses from the same archive. Tap a card
 or its notification to read the report and switch between Markdown rendering
-and source text. The phone reuses incoming previews, requests older entries
+and source text. Open reports render inline LaTeX (`$...$` or `\(...\)`) and
+display math (`$$...$$` or `\[...\]`) locally, including in older reports.
+Swipe wide equations horizontally. Code samples and unsupported expressions
+stay as text. The phone reuses incoming previews, requests older entries
 in pages, and fetches missing full text only when a report is opened. Paired
 devices can read the complete shared report history. See the
 [device report API](docs/protocol.md#read-agent-reports-on-a-paired-device).
+The [automatic report attachments proposal](docs/report-attachments.md)
+describes a possible future workflow for local media links.
 
 See [docs/development.md](docs/development.md) for build commands.
 

@@ -4,9 +4,7 @@ import android.app.Activity
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
-import android.text.SpannableString
 import android.text.TextUtils
-import android.text.style.ClickableSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -195,22 +193,11 @@ internal class ReportFeed(private val activity: Activity, header: View) {
         fun bind(report: AgentReport) {
             project.text = report.project
             time.text = date.format(report.createdAt)
-            val text = formatted(report.body).toString().trim()
+            val text = markdown.formatReport(report.body).text.toString().trim()
             val lead = text.substringBefore("\n\n")
             preview.text = (if (lead.length >= 70) lead else text).replace(whitespace, " ")
             agent.text = report.agent
         }
-    }
-
-    // Keep source text accessible, including local paths hidden by Markdown links.
-    // Very large reports stay plain to bound the number of spans on the UI thread.
-    private fun formatted(source: String): CharSequence {
-        if (source.length > 64 * 1024) return source
-        return runCatching {
-            SpannableString(markdown.toMarkdown(source)).apply {
-                getSpans(0, length, ClickableSpan::class.java).forEach { removeSpan(it) }
-            }.takeIf { it.isNotBlank() } ?: source
-        }.getOrDefault(source)
     }
 
     fun open(eventID: Long) {
@@ -218,7 +205,6 @@ internal class ReportFeed(private val activity: Activity, header: View) {
         reader?.dismiss()
         val sheet = BottomSheetDialog(activity)
         reader = sheet
-        sheet.setOnDismissListener { if (reader === sheet) reader = null }
         val pad = activity.dp(20)
         val heading = label(19f, weight = Typeface.BOLD).apply {
             maxLines = 2
@@ -232,10 +218,10 @@ internal class ReportFeed(private val activity: Activity, header: View) {
             background = rippleDrawable(activity, MigiPalette.surfaceBright, 18)
             visibility = View.GONE
         }
-        val body = label(16f).apply {
-            setTextIsSelectable(true)
-            setLineSpacing(0f, 1.25f)
-            setPadding(0, pad, 0, pad)
+        val body = ReportBody(activity)
+        sheet.setOnDismissListener {
+            body.cancel()
+            if (reader === sheet) reader = null
         }
         val close = ImageButton(activity).apply {
             setImageResource(R.drawable.ic_close)
@@ -268,17 +254,7 @@ internal class ReportFeed(private val activity: Activity, header: View) {
         fun display(report: AgentReport) {
             heading.text = report.project
             byline.text = activity.getString(R.string.report_byline, report.agent, date.format(report.createdAt))
-            val rendered = formatted(report.body)
-            body.text = rendered
-            if (rendered.toString() != report.body) {
-                source.visibility = View.VISIBLE
-                var showSource = false
-                source.setOnClickListener {
-                    showSource = !showSource
-                    body.text = if (showSource) report.body else rendered
-                    source.setText(if (showSource) R.string.report_read else R.string.report_source)
-                }
-            }
+            body.show(report.body, markdown.formatReport(report.body), source, worker)
         }
         val cached = timeline.complete(eventID) ?: opened.get(eventID)
             ?: inbox.snapshot().find { it.eventID == eventID && !it.truncated }
@@ -286,7 +262,7 @@ internal class ReportFeed(private val activity: Activity, header: View) {
             display(cached)
         } else {
             heading.text = "Отчёт"
-            body.text = "Загружаю полный текст…"
+            body.status("Загружаю полный текст…")
             val owner = inbox
             worker.execute {
                 val result = runCatching { ReportClient(activity.applicationContext).full(eventID) }
@@ -296,8 +272,8 @@ internal class ReportFeed(private val activity: Activity, header: View) {
                         opened.put(eventID, it)
                         display(it)
                     }.onFailure {
-                        body.text = if (it is ReportClient.NotFound) "Полный отчёт недоступен на сервере."
-                            else "Не удалось загрузить полный отчёт."
+                        body.status(if (it is ReportClient.NotFound) "Полный отчёт недоступен на сервере."
+                            else "Не удалось загрузить полный отчёт.")
                         retry.visibility = View.VISIBLE
                     }
                 }
