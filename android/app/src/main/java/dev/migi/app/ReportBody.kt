@@ -7,6 +7,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ClickableSpan
 import android.text.style.ReplacementSpan
+import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -23,12 +24,17 @@ internal data class LocatedEquation(val start: Int, val equation: Equation) {
     val end get() = start + equation.source.length
 }
 
-internal class FormattedReport(val text: CharSequence, val math: List<LocatedEquation> = emptyList())
+internal class FormattedReport(
+    val text: CharSequence,
+    val math: List<LocatedEquation> = emptyList(),
+    val tables: List<ReportTable> = emptyList(),
+)
 
 internal fun Markwon.formatReport(source: String): FormattedReport {
     if (source.length > ReportMath.MAX_REPORT_LENGTH) return FormattedReport(source)
     return runCatching {
         val masked = ReportMath.protect(source)
+        if (masked.markdown.count { it == '|' } > ReportTable.MAX_SEPARATORS) return FormattedReport(source)
         val rendered = toMarkdown(masked.markdown)
         if (rendered.isBlank()) return FormattedReport(source)
         val text = SpannableStringBuilder(rendered)
@@ -50,7 +56,8 @@ internal fun Markwon.formatReport(source: String): FormattedReport {
                 }
             }
         }
-        FormattedReport(text, math)
+        val tables = text.getSpans(0, text.length, ReportTable::class.java).toList()
+        FormattedReport(text, math, tables)
     }.getOrElse { FormattedReport(source) }
 }
 
@@ -84,7 +91,7 @@ internal class ReportBody(context: Context) : LinearLayout(context) {
         formatted = report
         plain.text = source
         rebuild()
-        if (report.text.toString() != source || report.math.isNotEmpty()) {
+        if (report.text.toString() != source || report.math.isNotEmpty() || report.tables.isNotEmpty()) {
             toggle.visibility = VISIBLE
             toggle.setOnClickListener {
                 sourceVisible = !sourceVisible
@@ -127,24 +134,21 @@ internal class ReportBody(context: Context) : LinearLayout(context) {
             addView(plain)
             return
         }
-        if (images.isEmpty()) {
+        if (images.isEmpty() && formatted.tables.isEmpty()) {
             addView(paragraph(formatted.text))
             return
         }
         val text = SpannableStringBuilder(formatted.text)
-        var from = 0
-        fun appendText(until: Int) {
-            val part = text.subSequence(from, until).trim('\n')
-            if (part.isNotBlank()) addView(paragraph(part))
-        }
+        data class Block(val start: Int, val end: Int, val view: View)
+        val blocks = mutableListOf<Block>()
         for (item in formatted.math) {
             val image = images[item.equation] ?: continue
-            if (!item.equation.display && image.bitmap.width <= width) {
+            if ((!item.equation.display && image.bitmap.width <= width) ||
+                text.getSpans(item.start, item.end, ReportTable.Cell::class.java).isNotEmpty()) {
                 text.setSpan(InlineEquation(image), item.start, item.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 continue
             }
-            appendText(item.start)
-            addView(HorizontalScrollView(context).apply {
+            val equation = HorizontalScrollView(context).apply {
                 isFillViewport = true
                 isScrollbarFadingEnabled = false
                 val pad = context.dp(12)
@@ -155,8 +159,27 @@ internal class ReportBody(context: Context) : LinearLayout(context) {
                     setImageBitmap(image.bitmap)
                     contentDescription = item.equation.latex
                 })
-            }, LayoutParams(-1, -2))
-            from = item.end
+            }
+            blocks.add(Block(item.start, item.end, equation))
+        }
+        for (table in formatted.tables) {
+            val view = ReportTableView(context, table, text)
+            blocks.add(Block(text.getSpanStart(table), text.getSpanEnd(table), view))
+        }
+        var from = 0
+        fun appendText(until: Int) {
+            val part = text.subSequence(from, until).trim('\n')
+            if (part.isNotBlank()) addView(paragraph(part))
+        }
+        for (block in blocks.sortedBy { it.start }) {
+            appendText(block.start)
+            addView(block.view, LayoutParams(-1, -2).apply {
+                if (block.view is ReportTableView) {
+                    if (block.start > 0) topMargin = context.dp(14)
+                    if (block.end < text.length) bottomMargin = context.dp(14)
+                }
+            })
+            from = block.end
         }
         appendText(text.length)
     }

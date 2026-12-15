@@ -32,7 +32,7 @@ internal class ReportFeed(private val activity: Activity, header: View) {
     private var started = false
     private var reader: BottomSheetDialog? = null
     private val opened = android.util.LruCache<Long, AgentReport>(3)
-    private val markdown by lazy { Markwon.create(activity) }
+    private val markdown by lazy { Markwon.builder(activity).usePlugin(ReportTablesPlugin()).build() }
     private val date = DateTimeFormatter.ofPattern("d MMM · HH:mm").withZone(ZoneId.systemDefault())
     private val footer = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
