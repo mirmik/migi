@@ -1,6 +1,8 @@
 """Build the portable Codex marketplace from the canonical Migi clients."""
 from __future__ import annotations
 
+import base64
+from collections.abc import Callable
 from contextlib import contextmanager
 import json
 import os
@@ -38,6 +40,25 @@ def copy(source: Path, target: Path) -> None:
         target.chmod(target.stat().st_mode | 0o100)
 
 
+def public_key(data: bytes) -> bytes:
+    """Accept exactly one Ed25519 SubjectPublicKeyInfo, in canonical PEM."""
+    data = data.strip().replace(b"\r\n", b"\n")
+    match = re.fullmatch(rb"-----BEGIN PUBLIC KEY-----\n(MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=)\n"
+                         rb"-----END PUBLIC KEY-----", data)
+    if not match or base64.b64encode(base64.b64decode(match[1], validate=True)) != match[1]:
+        raise ValueError("Expected an Ed25519 public key in plugin-signing.pub")
+    return data + b"\n"
+
+
+def read_key(path: Path) -> bytes | None:
+    if path.is_symlink():
+        raise ValueError(f"Refusing a symlinked plugin signing key at {path}")
+    try:
+        return public_key(path.read_bytes())
+    except FileNotFoundError:
+        return None
+
+
 def pack(root: Path, directory: Path) -> None:
     """Only distribute known files, even if a checkout contains local configuration."""
     directory.mkdir(mode=0o700, parents=True)
@@ -51,12 +72,9 @@ def pack(root: Path, directory: Path) -> None:
         copy(template / name, package / name)
     copy(template / "notebook.json", package / "notebook.json")
     copy(root / "scripts/migi", package / "scripts/migi")
-    key = PUBLIC_KEY if checkout else root / PIN
-    if key.exists():
-        public = key.read_bytes().strip()
-        if not re.fullmatch(rb"-----BEGIN PUBLIC KEY-----\r?\nMCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=\r?\n-----END PUBLIC KEY-----", public):
-            raise ValueError("Expected an Ed25519 public key in plugin-signing.pub")
-        (package / PIN).write_bytes(public + b"\n")
+    key = read_key(PUBLIC_KEY if checkout else root / PIN)
+    if key is not None:
+        (package / PIN).write_bytes(key)
     for name in ("migi_install.py", "migi_update.py", "plugin_crypto.cjs", "migi_codex_hook.py", "wait_for_approval.cjs"):
         folder = "hooks" if name in ("migi_codex_hook.py", "wait_for_approval.cjs") else "scripts"
         copy((source if checkout else root / folder) / name, package / folder / name)
@@ -104,12 +122,15 @@ def standalone(config: dict) -> tuple[bool, list[dict]]:
     return completion, matches
 
 
-def atomic_write(path: Path, data: bytes) -> None:
+def atomic_write(path: Path, data: bytes, *, replace: bool = True) -> None:
     fd, temp = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)
-        os.replace(temp, path)
+        if replace:
+            os.replace(temp, path)
+        else:
+            os.link(temp, path)  # Atomic create, never replace a concurrent pin.
     finally:
         Path(temp).unlink(missing_ok=True)
 
@@ -225,8 +246,8 @@ def activate(stage: Path, work: Path) -> None:
     current, incoming = version(MARKET), version(stage)
     if not incoming:
         raise ValueError("Missing Migi plugin manifest")
-    pin = MARKET / "migi" / PIN
-    if pin.exists() and pin.read_bytes() != (stage / "migi" / PIN).read_bytes():
+    pin = read_key(MARKET / "migi" / PIN)
+    if pin is not None and pin != read_key(stage / "migi" / PIN):
         raise ValueError("Refusing to replace the trusted plugin signing key")
     if MARKET.exists():
         MARKET.rename(old)
@@ -258,12 +279,12 @@ def rollback() -> None:
         print(f"Restored Migi {version(MARKET)}. Restart Codex and check /hooks.")
 
 
-def install(root: Path, *, migrate: bool) -> None:
+def install(root: Path, *, migrate: bool, fetch_key: Callable[[], bytes | None] | None = None) -> None:
     with install_lock():
-        _install(root, migrate=migrate)
+        _install(root, migrate=migrate, fetch_key=fetch_key)
 
 
-def _install(root: Path, *, migrate: bool) -> None:
+def _install(root: Path, *, migrate: bool, fetch_key: Callable[[], bytes | None] | None) -> None:
     config = read_config()
     check_owner(config)
     if any(standalone(config)) and not migrate:
@@ -275,6 +296,15 @@ def _install(root: Path, *, migrate: bool) -> None:
     with tempfile.TemporaryDirectory(dir=MARKET.parent) as tmp:
         stage = Path(tmp) / "new"
         pack(root, stage)
+        # A local reinstall keeps its existing pin, even offline. Only first
+        # installs without a bundled key need the agent's trusted connection.
+        staged_pin = stage / "migi" / PIN
+        if not staged_pin.exists():
+            pin = read_key(MARKET / "migi" / PIN)
+            if pin is None and fetch_key is not None:
+                pin = fetch_key()
+            if pin is not None:
+                staged_pin.write_bytes(pin)
         (stage / ".migi-installed").touch()
         # Codex's compatibility manifest does not resolve MCP argv relative
         # to the plugin. Keep the portable template free of machine paths.

@@ -179,3 +179,105 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), self.archive)
         with self.assertRaises(FileExistsError):
             updates.pack_zip(ROOT, path)
+
+    def test_setup_legacy_install_then_reinstall_from_checkout_offline(self):
+        public = plugin.PUBLIC_KEY.read_bytes()
+        plugin.PUBLIC_KEY.unlink()
+        (self.kit / "migi" / plugin.PIN).unlink()
+        self.install_as("0.2.1")
+        pin = plugin.MARKET / "migi" / plugin.PIN
+        self.assertFalse(pin.exists())
+        updates.credentials().touch()
+        with mock.patch.object(updates, "resolve_agent_client") as resolve:
+            with redirect_stdout(io.StringIO()) as output:
+                updates.status(False)
+            self.assertIn("migi plugin setup", output.getvalue())
+            self.assertEqual(updates.notice(), {})
+            resolve.assert_not_called()
+            resolve.return_value.open.return_value = response(public)
+            self.cli.reset_mock()
+            updates.setup()
+            self.cli.assert_not_called()
+            self.assertEqual(pin.read_bytes(), public)
+            updates.setup()
+            plugin.install(ROOT, migrate=False, fetch_key=updates.install_key)
+            resolve.assert_called_once_with(config=str(updates.credentials()))
+            resolve.return_value.open.assert_called_once_with("GET", "/v1/plugins/migi/public-key")
+        self.assertEqual(pin.read_bytes(), public)
+        self.assertEqual(plugin.version(plugin.MARKET), self.version)
+        plugin.rollback()
+        self.assertEqual(plugin.version(plugin.MARKET), "0.2.1")
+        self.assertEqual(pin.read_bytes(), public)
+
+    def test_first_checkout_install_pins_once_and_verifies_release(self):
+        public = plugin.PUBLIC_KEY.read_bytes()
+        plugin.PUBLIC_KEY.unlink()
+        updates.credentials().touch()
+        client = mock.Mock()
+        client.open.side_effect = [response(public.replace(b"\n", b"\r\n")),
+                                   response(json.dumps(self.meta).encode())]
+        with mock.patch.object(updates, "resolve_agent_client", return_value=client):
+            plugin.install(ROOT, migrate=False, fetch_key=updates.install_key)
+            self.assertEqual(updates.latest()[1], self.meta)
+        self.assertEqual((plugin.MARKET / "migi" / plugin.PIN).read_bytes(), public)
+        self.assertFalse(plugin.PUBLIC_KEY.exists())
+        self.assertEqual(client.open.call_args_list, [mock.call("GET", updates.ROUTE + "/public-key"),
+                                                     mock.call("GET", updates.ROUTE + "/latest")])
+
+    def test_bundled_key_does_not_contact_server(self):
+        updates.credentials().touch()
+        with mock.patch.object(updates, "resolve_agent_client") as resolve:
+            plugin.install(self.kit / "migi", migrate=False, fetch_key=updates.install_key)
+            updates.setup()
+            resolve.assert_not_called()
+
+    def test_setup_requires_a_managed_install_and_pinned_https_profile(self):
+        with self.assertRaisesRegex(ValueError, "Install the Migi plugin"):
+            updates.setup()
+        plugin.PUBLIC_KEY.unlink()
+        pin = plugin.MARKET / "migi" / plugin.PIN
+        with mock.patch.object(updates, "resolve_agent_client") as resolve:
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as errors:
+                plugin.install(ROOT, migrate=False, fetch_key=updates.install_key)
+            self.assertIn("migi plugin setup", errors.getvalue())
+            with self.assertRaisesRegex(ValueError, "profile"):
+                updates.setup()
+            resolve.assert_not_called()
+        config = updates.credentials()
+        config.touch(mode=0o600)
+        config.write_text(json.dumps({"endpoint": "http://127.0.0.1:8787/v1/agent-events",
+                                      "token": "migi_at_test", "tls_fingerprint": "0"*64}))
+        with self.assertRaisesRegex(RuntimeError, "https"):
+            updates.setup()
+        self.assertFalse(pin.exists())
+
+    def test_setup_rejects_bad_response_and_never_replaces_a_pin(self):
+        public = plugin.PUBLIC_KEY.read_bytes()
+        plugin.PUBLIC_KEY.unlink()
+        plugin.install(ROOT, migrate=False)
+        updates.credentials().touch()
+        pin = plugin.MARKET / "migi" / plugin.PIN
+        denial = response(public)
+        denial.status = 403
+        client = mock.Mock()
+        client.open.side_effect = [denial, response(public + public), response(b"x" * 1025),
+                                   response(public.replace(b"PUBLIC", b"PRIVATE")), TimeoutError()]
+        with mock.patch.object(updates, "resolve_agent_client", return_value=client):
+            for error in (RuntimeError, ValueError, RuntimeError, ValueError, TimeoutError):
+                with self.assertRaises(error):
+                    updates.setup()
+                self.assertFalse(pin.exists())
+            pin.write_bytes(b"damaged")
+            with self.assertRaisesRegex(ValueError, "Ed25519"):
+                updates.setup()
+            self.assertEqual(pin.read_bytes(), b"damaged")
+        pin.unlink()
+
+        def concurrent_writer():
+            pin.write_bytes(b"other")
+            return public
+
+        with mock.patch.object(updates, "fetch_key", side_effect=concurrent_writer):
+            with self.assertRaises(FileExistsError):
+                updates.setup()
+        self.assertEqual(pin.read_bytes(), b"other")

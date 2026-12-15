@@ -26,13 +26,35 @@ Codex CLI and Migi credentials. See the [client guide](../integrations/codex/plu
    Run `systemctl --user daemon-reload` and `systemctl --user restart migi.service`.
    The equivalent server flag is `-plugin-public-key PATH`. The channel is
    disabled by default and requires the authenticated agent TLS listener.
-3. Build the first installer with `./scripts/migi pack build/migi-kit.zip`
-   on the publisher. Distribute this ZIP through a trusted channel and
-   check its SHA-256 against the publisher's output. Extract into a fresh
-   directory, including hidden files. Run `python3 migi/scripts/migi install`
-   on Linux or `python migi/scripts/migi install` on Windows. Do this once
-   for 0.1.0 installations too. The installer pins the included public key.
-   A key change requires a separate trusted migration.
+
+## Enroll a client
+
+Starting with 0.2.2, run `./scripts/migi install` from a checkout on Linux
+or `python scripts/migi install` on Windows. On first install without a
+bundled key the installer uses the agent's `agent.json` (or
+`MIGI_AGENT_CONFIG`) to fetch the publisher's public key from the configured
+server. This trusts that server to identify the publisher at enrollment.
+The client requires the pinned TLS certificate and agent authentication.
+There is no unauthenticated loopback fallback.
+
+The client stores the key in
+`~/.local/share/migi/codex-marketplace/migi/plugin-signing.pub`.
+If enrollment fails, local installation still works. Configure the agent or
+restore connectivity and run `migi plugin setup`. For an unpinned 0.2.0 or
+0.2.1 installation, run `python scripts/migi plugin setup` from a current
+checkout (use `python3` on Linux) and then use the installed `migi update`.
+Version 0.1.0 requires a one-time reinstall.
+
+Setup, reinstalls and normal updates preserve an existing key. Status and
+background checks never enroll a client. Even if the server changes,
+replacing a pinned key requires a separate trusted migration.
+
+For offline installation, build `./scripts/migi pack build/migi-kit.zip`
+on the publisher. Distribute this ZIP through a trusted channel and
+check its SHA-256 against the publisher's output. Extract into a fresh
+directory, including hidden files. Run `python3 migi/scripts/migi install`
+on Linux or `python migi/scripts/migi install` on Windows. The installer
+uses the included public key without contacting the server.
 
 ## Publish from the checkout
 
@@ -67,6 +89,9 @@ The installer uses the Codex CLI and leaves trust decisions to the user.
 
 ## Protocol and storage
 
+* Authenticated agents request `GET /v1/plugins/migi/public-key` for the
+  running server's Ed25519 public key in SubjectPublicKeyInfo PEM format.
+  The key is available even before publication of the first release.
 * The publisher posts an `application/zip` body to `/v1/plugins/migi`
   with `X-Migi-Plugin-Version` and `X-Migi-Plugin-Signature`.
 * Agents request `GET /v1/plugins/migi/latest` for JSON containing

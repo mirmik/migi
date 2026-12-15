@@ -130,10 +130,25 @@ func newerPluginVersion(a, b string) bool {
 func (s *pluginStore) routes(mux *http.ServeMux, broker *events.Broker, security *agentSecurity) {
 	mux.Handle("POST "+pluginRoute, security.rateLimit("plugin-publish", security.publishRequests,
 		authenticatePublisher(broker, http.HandlerFunc(s.publish))))
+	mux.Handle("GET "+pluginRoute+"/public-key", security.rateLimit("plugin-read", security.publishRequests,
+		authenticateAgent(broker, security, http.HandlerFunc(s.publicKey))))
 	read := security.rateLimit("plugin-read", security.publishRequests,
 		authenticateAgent(broker, security, http.HandlerFunc(s.read)))
 	mux.Handle("GET "+pluginRoute+"/latest", read)
 	mux.Handle("GET "+pluginRoute+"/archive/{digest}", read)
+}
+
+// Export only the public key actually used by this running store. New machines
+// can pin it through the agent TLS connection even before the first release.
+func (s *pluginStore) publicKey(w http.ResponseWriter, _ *http.Request) {
+	der, err := x509.MarshalPKIXPublicKey(s.key)
+	if err != nil {
+		http.Error(w, "plugin public key unavailable", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-pem-file")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
 }
 
 func (s *pluginStore) read(w http.ResponseWriter, r *http.Request) {

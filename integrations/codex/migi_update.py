@@ -46,6 +46,43 @@ def init_key() -> None:
     print("Created plugin signing key. Public key:", plugin.PUBLIC_KEY)
 
 
+def fetch_key() -> bytes:
+    config = credentials()
+    if not config.is_file():
+        raise ValueError(f"Configure the Migi agent profile first: {config}")
+    # Explicit config requires HTTPS with a pinned leaf certificate. Never
+    # use the file client's unauthenticated loopback fallback for enrollment.
+    client = resolve_agent_client(config=str(config))
+    client.timeout = 4
+    with client.open("GET", ROUTE + "/public-key") as response:
+        if response.status != 200:
+            raise RuntimeError(f"Plugin signing key unavailable (HTTP {response.status})")
+        return plugin.public_key(read_bounded(response, 1024))
+
+
+def install_key() -> bytes | None:
+    try:
+        key = fetch_key()
+    except (ValueError, RuntimeError, OSError, http.client.HTTPException) as exc:
+        print(f"Plugin updates not configured: {exc}. Retry with migi plugin setup.", file=sys.stderr)
+        return None  # The local bell and other offline features remain usable.
+    print("Obtained the plugin signing key via the Migi agent profile.")
+    return key
+
+
+def setup() -> None:
+    with plugin.install_lock():
+        plugin.check_owner(plugin.read_config())
+        if not plugin.version(plugin.MARKET):
+            raise ValueError("Install the Migi plugin first")
+        pin = plugin.MARKET / "migi" / plugin.PIN
+        if plugin.read_key(pin) is not None:
+            print("A plugin signing key is already pinned. Nothing changed.")
+            return
+        plugin.atomic_write(pin, fetch_key(), replace=False)
+    print("Pinned the plugin signing key. Run migi status or migi update.")
+
+
 def signed(metadata: dict) -> bytes:
     return ("migi-codex-plugin-v1\n{version}\n{size}\n{sha256}\n".format(**metadata)).encode("ascii")
 
@@ -113,7 +150,8 @@ def extract(archive: bytes, dest: Path, version: str, pin: Path) -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as output:
                 output.write(z.read(entry))
-    if plugin.version(dest) != version or (dest / "migi" / plugin.PIN).read_bytes() != pin.read_bytes():
+    key = plugin.read_key(dest / "migi" / plugin.PIN)
+    if plugin.version(dest) != version or key is None or key != plugin.read_key(pin):
         raise ValueError("Migi kit version or signing key mismatch")
     if not (dest / "migi/scripts/migi").is_file() or not (dest / plugin.CATALOG).is_file():
         raise ValueError("Incomplete Migi kit")
@@ -154,8 +192,8 @@ def newer(candidate: str, current: str) -> bool:
 
 def latest(timeout: float = 4) -> tuple:
     pin = plugin.MARKET / "migi" / plugin.PIN
-    if not pin.is_file():
-        raise ValueError("No trusted plugin signing key. Install a trusted bootstrap kit.")
+    if plugin.read_key(pin) is None:
+        raise ValueError("No trusted plugin signing key. Run migi plugin setup.")
     client = resolve_agent_client(config=str(credentials()))
     client.timeout = timeout
     with client.open("GET", ROUTE + "/latest") as response:

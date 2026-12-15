@@ -52,6 +52,7 @@ def main() -> int:
     commands.add_parser("rollback", help="restore the previous local Migi plugin")
     channel = commands.add_parser("plugin", help="manage signed Migi plugin releases")
     actions = channel.add_subparsers(dest="action", required=True)
+    actions.add_parser("setup", help="pin the publisher key using the configured Migi agent connection")
     actions.add_parser("init-key", help="create a signing key once on the publisher")
     actions.add_parser("notice", help="check for updates quietly from the Codex SessionStart hook")
     publish = actions.add_parser("publish", help="package, sign and publish a checkout")
@@ -70,7 +71,7 @@ def main() -> int:
         else:
             plugin.pack(ROOT, output)
     elif args.command == "install":
-        plugin.install(ROOT, migrate=args.migrate)
+        plugin.install(ROOT, migrate=args.migrate, fetch_key=updates.install_key)
     elif args.command == "uninstall":
         plugin.uninstall()
     elif args.command == "update":
@@ -78,7 +79,9 @@ def main() -> int:
     elif args.command == "rollback":
         plugin.rollback()
     elif args.command == "plugin":
-        if args.action == "init-key":
+        if args.action == "setup":
+            updates.setup()
+        elif args.action == "init-key":
             updates.init_key()
         elif args.action == "publish":
             updates.publish(args.source.expanduser().resolve(), args.config)

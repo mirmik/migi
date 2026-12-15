@@ -96,6 +96,12 @@ func TestPluginChannel(t *testing.T) {
 		return w.Body.Bytes()
 	}
 	v := kit("0.1.9", "")
+	request("", "/public-key", "", nil, 401)
+	request(publisher, "/public-key", "", nil, 401)
+	wantKey := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+	if !bytes.Equal(request(agent, "/public-key", "", nil, 200), wantKey) {
+		t.Fatal("wrong plugin key before first publication")
+	}
 	request("", "/latest", "", nil, 401)
 	request(publisher, "/latest", "", nil, 401)
 	request(agent, "/latest", "", nil, 404)
@@ -108,6 +114,9 @@ func TestPluginChannel(t *testing.T) {
 	request(publisher, "", "0.1.9", kit("0.1.9", "replacement"), 409)
 	request(publisher, "", "0.1.7", kit("0.1.7", ""), 409)
 	restart()
+	if !bytes.Equal(request(agent, "/public-key", "", nil, 200), wantKey) {
+		t.Fatal("wrong plugin key after restart")
+	}
 	var m pluginManifest
 	if err = json.Unmarshal(request(agent, "/latest", "", nil, 200), &m); err != nil || m.Version != "0.1.9" {
 		t.Fatal(m, err)
@@ -123,6 +132,7 @@ func TestPluginChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	request(agent, "/latest", "", nil, 401)
+	request(agent, "/public-key", "", nil, 401)
 	if err = os.WriteFile(filepath.Join(root, "plugins/migi.json"), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}

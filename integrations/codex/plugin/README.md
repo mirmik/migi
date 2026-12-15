@@ -34,10 +34,16 @@ if this directory is outside PATH.
 
 ## Signed updates
 
-Start with a trusted kit containing `migi/plugin-signing.pub`. On machines
-with version 0.1.0, install this kit once over the old plugin. A checkout
-without the publisher's public key supports manual installation only.
+With a configured `agent.json`, a first install from a checkout fetches
+the publisher's public key over the certificate-pinned HTTPS connection.
+A trusted offline kit can include `migi/plugin-signing.pub` instead.
+Reinstalling keeps the existing key, including when offline.
 
+* `migi plugin setup` retrieves a missing key after configuring the agent
+  or restoring connectivity. It never replaces a pinned key. For an older
+  CLI without this command, use `python scripts/migi plugin setup` from
+  a current checkout (use `python3` on Linux) and then `migi update`.
+  Version 0.1.0 needs a one-time reinstall.
 * `migi status` shows installed, previous and latest signed versions.
   Use `migi status --offline` to skip the network request.
 * `migi update` checks the signature, downloads a newer ZIP, verifies it

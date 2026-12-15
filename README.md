@@ -52,8 +52,10 @@ with `./scripts/migi install` or `python scripts/migi install`. It includes the
 four skills, notebook MCP, report and attention hooks and an optional local bell.
 Review the commands in `/hooks` in a fresh session. Use `migi status` to check
 an existing machine and `migi bell attention` to ring only for questions and
-approval requests. For [signed plugin releases](docs/plugin-updates.md), install
-one trusted kit on Linux or Windows, then use `migi update` and `migi rollback`.
+approval requests. For [signed plugin releases](docs/plugin-updates.md), the
+installer gets the publisher key over the configured agent connection.
+Use `migi plugin setup` if you configured the agent after installing Migi.
+Then use `migi update` and `migi rollback`.
 See the plugin guide for migration and offline installation.
 
 For standalone installations, Codex agents can install the repository-owned `migi-file-exchange`,
