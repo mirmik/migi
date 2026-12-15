@@ -443,6 +443,8 @@ func newPublicMuxWithAllStores(
 	mux.Handle("POST /v1/pair", security.rateLimit("pair", security.pairRequests, pairHandler(broker)))
 	mux.Handle("GET /v1/events", authenticateDevice(broker, security, security.limitDeviceStreams(streamHandler(broker))))
 	mux.Handle("POST /v1/ack", authenticateDevice(broker, security, acknowledgeHandler(broker)))
+	mux.Handle("GET /v1/reports", authenticateDevice(broker, security, reportListHandler(broker)))
+	mux.Handle("GET /v1/reports/{eventID}", authenticateDevice(broker, security, reportDetailHandler(broker)))
 	if releases != nil {
 		mux.Handle("GET /v1/releases/{artifactID}", authenticateDevice(broker, security, releases.releaseHandler(false)))
 		mux.Handle("GET /v1/releases/{artifactID}/apk", authenticateDevice(broker, security, releases.releaseHandler(true)))

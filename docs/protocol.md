@@ -126,6 +126,27 @@ Created`, and a retry returns `200 OK` with the existing message. Migi stores
 the complete Markdown and atomically appends an `agent.message` event whose
 body is a bounded preview for device notifications.
 
+### Read agent reports on a paired device
+
+The HTTP/3 device listener accepts the device bearer credential on both
+read-only routes. Every paired device can read the entire server's archived
+final responses, including messages from before pairing. These requests do
+not advance the event stream cursor. The response omits the working directory,
+thread ID and turn ID fields. The Markdown text itself can contain paths.
+
+- `GET /v1/reports` returns `{"reports":[...],"more":true}` with up to 20
+  reports, newest first. To continue, pass `?before=<event_id>` using the
+  last item in the page. The cursor is exclusive.
+- `GET /v1/reports/<event_id>` returns a single report with its full Markdown
+  body. The ID is the original notification event ID. A missing report
+  returns HTTP 404.
+
+Each report contains `event_id`, `agent`, `title`, `created_at` and `body`.
+List previews longer than 240 Unicode code points are shortened to that
+length plus an ellipsis and carry `"truncated":true`. Otherwise the body is
+complete. The existing `agent.message` event stream keeps its separate limit
+of 2000 code points plus an ellipsis on overflow.
+
 ## Stream events
 
 ```http

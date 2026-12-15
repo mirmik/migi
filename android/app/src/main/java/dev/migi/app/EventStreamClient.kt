@@ -22,6 +22,7 @@ data class AgentEvent(
 )
 
 internal object NativeQuicClient {
+    external fun reportRequest(endpoint: String, certificatePin: String, credential: String, before: Long, eventID: Long): String
     external fun chatRequest(endpoint: String, certificatePin: String, credential: String, body: String, limit: Int): String
     external fun uploadVoiceFile(endpoint: String, certificatePin: String, credential: String,
         name: String, mime: String, fileDescriptor: Int, size: Long): String
@@ -158,6 +159,7 @@ class EventStreamClient(
 ) : AutoCloseable {
     private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val releases = ReleaseRepository(context)
+    private val reports = ReportInbox.current
     private val deviceID = DeviceIdentity.get(context)
     private val appVersion = "${BuildConfig.APPLICATION_ID};${BuildConfig.VERSION_CODE};${Uri.encode(BuildConfig.VERSION_NAME)}"
 
@@ -253,6 +255,7 @@ class EventStreamClient(
                     .onFailure { Log.e(TAG, "Failed to notify for durable release event ${event.id}", it) }
                 event.id
             } else {
+                if (event.kind == AgentReport.EVENT_KIND) reports.receive(event)
                 if (event.kind == FILE_EVENT_KIND) {
                     context.getSharedPreferences(MainActivity.PREFERENCES, Context.MODE_PRIVATE)
                         .edit()

@@ -71,12 +71,22 @@ VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, eventID, draft.Agent, draft.ThreadID, draft.Tur
 }
 
 func (j *SQLiteJournal) RecentAgentMessages(ctx context.Context, limit int) ([]AgentMessage, error) {
+	return j.AgentMessagesBefore(ctx, 0, limit)
+}
+
+// Use the event ID visible in notifications as an exclusive, stable page cursor.
+// Both IDs are allocated in the same transaction. Zero selects the newest page.
+func (j *SQLiteJournal) AgentMessagesBefore(ctx context.Context, before uint64, limit int) ([]AgentMessage, error) {
 	if limit <= 0 || limit > 500 {
 		return nil, errors.New("agent message limit must be between 1 and 500")
 	}
+	last := uint64(math.MaxInt64)
+	if before > 0 {
+		last = before - 1
+	}
 	rows, err := j.db.QueryContext(ctx, `
 SELECT id, event_id, agent, thread_id, turn_id, cwd, title, substr(body, 1, 1000), created_at
-FROM agent_messages ORDER BY id DESC LIMIT ?`, limit)
+FROM agent_messages WHERE event_id <= ? ORDER BY event_id DESC LIMIT ?`, last, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query agent messages: %w", err)
 	}
@@ -96,12 +106,20 @@ FROM agent_messages ORDER BY id DESC LIMIT ?`, limit)
 }
 
 func (j *SQLiteJournal) AgentMessage(ctx context.Context, id uint64) (AgentMessage, error) {
+	return j.agentMessageBy(ctx, "id", id)
+}
+
+func (j *SQLiteJournal) AgentMessageByEvent(ctx context.Context, eventID uint64) (AgentMessage, error) {
+	return j.agentMessageBy(ctx, "event_id", eventID)
+}
+
+func (j *SQLiteJournal) agentMessageBy(ctx context.Context, column string, id uint64) (AgentMessage, error) {
 	if id == 0 || id > math.MaxInt64 {
 		return AgentMessage{}, ErrAgentMessageNotFound
 	}
 	message, err := readAgentMessageRow(j.db.QueryRowContext(ctx, `
 SELECT id, event_id, agent, thread_id, turn_id, cwd, title, body, created_at
-FROM agent_messages WHERE id = ?`, id))
+FROM agent_messages WHERE `+column+` = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return AgentMessage{}, ErrAgentMessageNotFound
 	}

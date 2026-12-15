@@ -189,6 +189,14 @@ func (b *Broker) AgentMessage(ctx context.Context, id uint64) (AgentMessage, err
 	return b.journal.AgentMessage(ctx, id)
 }
 
+func (b *Broker) AgentMessagesBefore(ctx context.Context, before uint64, limit int) ([]AgentMessage, error) {
+	return b.journal.AgentMessagesBefore(ctx, before, limit)
+}
+
+func (b *Broker) AgentMessageByEvent(ctx context.Context, eventID uint64) (AgentMessage, error) {
+	return b.journal.AgentMessageByEvent(ctx, eventID)
+}
+
 func (b *Broker) ReleaseForDevice(ctx context.Context, deviceID, artifactID string) (Release, error) {
 	return b.journal.ReleaseForDevice(ctx, deviceID, artifactID)
 }

@@ -108,6 +108,13 @@ panel exposes a response history and renders embedded LaTeX notation with
 server-bundled KaTeX while the ordinary event stream sends a bounded preview to
 paired phones.
 
+Android Home shows recent final responses from the same archive. Tap a card
+or its notification to read the report and switch between Markdown rendering
+and source text. The phone reuses incoming previews, requests older entries
+in pages, and fetches missing full text only when a report is opened. Paired
+devices can read the complete shared report history. See the
+[device report API](docs/protocol.md#read-agent-reports-on-a-paired-device).
+
 See [docs/development.md](docs/development.md) for build commands.
 
 External agents can share durable facts and verified procedures through the

@@ -944,7 +944,9 @@ fn small_request_cancellable(
                                 http3.recv_body(&mut connection, stream, &mut input)
                             {
                                 if response_body.len() + read
-                                    > if path.starts_with("/v1/chat") {
+                                    > if path.starts_with("/v1/chat")
+                                        || path.starts_with("/v1/reports/")
+                                    {
                                         4 * 1024 * 1024
                                     } else {
                                         256 * 1024
@@ -1912,6 +1914,44 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_chatRequest(
         Ok(body) => body,
         Err(error) => format!("MIGI_ERROR:{error}"),
     };
+    env.new_string(response)
+        .map(JString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_migi_app_NativeQuicClient_reportRequest(
+    mut env: JNIEnv,
+    _class: JClass,
+    endpoint: JString,
+    certificate_pin: JString,
+    credential: JString,
+    before: jlong,
+    event_id: jlong,
+) -> jstring {
+    let result = (|| -> Result<String, AnyError> {
+        let endpoint: String = env.get_string(&endpoint)?.into();
+        let certificate_pin: String = env.get_string(&certificate_pin)?.into();
+        let credential: String = env.get_string(&credential)?.into();
+        let pin = parse_pin(&certificate_pin)?;
+        validate_token(&credential)?;
+        let path = match (before, event_id) {
+            (0, 0) => "/v1/reports".to_owned(),
+            (1.., 0) => format!("/v1/reports?before={before}"),
+            (0, 1..) => format!("/v1/reports/{event_id}"),
+            _ => return Err(invalid("invalid report request")),
+        };
+        small_request(
+            &endpoint,
+            &pin,
+            "GET",
+            &path,
+            None,
+            Some(&credential),
+            "200",
+        )
+    })();
+    let response = result.unwrap_or_else(|error| format!("MIGI_ERROR:{error}"));
     env.new_string(response)
         .map(JString::into_raw)
         .unwrap_or(std::ptr::null_mut())

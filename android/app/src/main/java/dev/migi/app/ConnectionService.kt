@@ -233,7 +233,7 @@ class ConnectionService : Service() {
             .setContentText(event.body.ifBlank { event.agent })
             .setStyle(Notification.BigTextStyle().bigText(event.body))
             .setAutoCancel(true)
-            .setContentIntent(mainActivityIntent())
+            .setContentIntent(if (event.kind == AgentReport.EVENT_KIND) reportIntent(event.id) else mainActivityIntent())
             .build()
         getSystemService(NotificationManager::class.java).notify(
             EVENT_NOTIFICATION_BASE +
@@ -273,6 +273,17 @@ class ConnectionService : Service() {
 			notification,
 		)
 	}
+
+    private fun reportIntent(eventID: Long): PendingIntent = PendingIntent.getActivity(
+        this, 0,
+        Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            // Extras alone do not distinguish PendingIntents for two notifications.
+            identifier = "report-$eventID"
+            putExtra(MainActivity.EXTRA_REPORT_ID, eventID)
+        },
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
 
     private fun mainActivityIntent(tab: Int? = null): PendingIntent = PendingIntent.getActivity(
         this,

@@ -3,9 +3,13 @@
     <string name="app_name">Migi</string>
     <string name="app_version">Version %1$s (%2$d)</string>
     <string name="home_title">migi</string>
-    <string name="home_subtitle">Your quiet link to the agents at home</string>
-    <string name="home_connection_label">CONNECTION</string>
-    <string name="home_pager_label">FROM YOUR AGENTS</string>
+    <string name="home_reports">ОТЧЁТЫ АГЕНТОВ</string>
+    <string name="report_source">Исходник</string>
+    <string name="report_read">Читать</string>
+    <string name="report_byline">%1$s · %2$s</string>
+    <string name="settings_extra">ДОПОЛНИТЕЛЬНО</string>
+    <string name="open_documents">Документы</string>
+    <string name="open_chat">Чат с агентом</string>
     <string name="music_subtitle">A playlist chosen for this moment</string>
     <string name="files_subtitle">A private bridge between here and home</string>
     <string name="updates_subtitle">Apps delivered safely to this phone</string>

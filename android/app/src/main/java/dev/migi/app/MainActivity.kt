@@ -58,6 +58,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var settingsStatus: TextView
     private lateinit var pagerMessage: TextView
+    private lateinit var reportFeed: ReportFeed
     private lateinit var releaseList: LinearLayout
     private lateinit var fileList: LinearLayout
     private lateinit var fileUploadStatus: TextView
@@ -185,6 +186,7 @@ class MainActivity : Activity() {
         super.onStart()
         foregroundStarted = true
         if (selectedTab == TAB_VIDEO) videoPanel?.start()
+        if (selectedTab == TAB_STATUS) reportFeed.start()
         ReleaseInstaller.foregroundActivity = this
         preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
         releaseChanges = ReleaseChanges.subscribe(::refreshReleases)
@@ -211,6 +213,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         foregroundStarted = false
+        reportFeed.stop()
         videoPanel?.stop()
         releaseChanges?.close()
         releaseChanges = null
@@ -226,6 +229,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         fileRefreshGeneration.incrementAndGet()
         fileThumbnails?.close()
+        reportFeed.destroy()
         videoPanel?.destroy()
         releaseExecutor.shutdownNow()
         artworkRefreshGeneration.incrementAndGet()
@@ -260,10 +264,10 @@ class MainActivity : Activity() {
                 CredentialStore(this@MainActivity).load() == null -> getString(R.string.device_not_paired)
                 else -> getString(R.string.service_stopped)
             }
-            applyMigiText(16f, weight = Typeface.BOLD)
+            applyMigiText(13f, MigiPalette.muted)
         }
         pagerMessage = TextView(this).apply {
-            applyMigiText(22f, weight = Typeface.BOLD)
+            applyMigiText(15f)
             setLineSpacing(0f, 1.12f)
             setTextIsSelectable(true)
         }
@@ -346,60 +350,36 @@ class MainActivity : Activity() {
         }
 
         val padding = (20 * resources.displayMetrics.density).toInt()
-        val statusPage = LinearLayout(this).apply {
+        val homeHeader = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(padding, dp(24), padding, dp(36))
-            addView(screenHeader(R.string.home_title, R.string.home_subtitle), matchWidth())
-            addView(MaterialButton(this@MainActivity).apply {
-                text = "Чат с агентом"; isAllCaps = false
-                setOnClickListener { startActivity(Intent(this@MainActivity, AgentChatActivity::class.java)) }
-            }, matchWidth().apply { topMargin = dp(16) })
-            addGap(30)
-            addView(MaterialCardView(this@MainActivity).apply {
-                applyMigiCard(color = MigiPalette.surfaceHigh, radiusDp = 22)
-                addView(LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(20), dp(18), dp(20), dp(18))
-                    connectionDot = View(this@MainActivity).apply {
-                        background = roundedDrawable(
-                            if (ConnectionService.isRunning) MigiPalette.secondary else MigiPalette.muted,
-                            dp(6).toFloat(),
-                        )
-                    }
-                    addView(connectionDot, LinearLayout.LayoutParams(dp(11), dp(11)).apply {
-                        marginEnd = dp(14)
-                    })
-                    addView(LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        addView(sectionLabel(R.string.home_connection_label), matchWidth())
-                        addGap(5)
-                        addView(status, matchWidth())
-                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                    addView(ImageView(this@MainActivity).apply {
-                        setImageResource(R.drawable.ic_eye_small)
-                        imageTintList = ColorStateList.valueOf(MigiPalette.primary)
-                        setPadding(dp(10), dp(10), dp(10), dp(10))
-                        background = roundedDrawable(MigiPalette.surfaceBright, dp(22).toFloat())
-                    }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(12) })
-                }, matchWidth())
-            }, matchWidth())
-            addGap(16)
-            addView(MaterialCardView(this@MainActivity).apply {
-                applyMigiCard(color = MigiPalette.surface, radiusDp = 26)
+            setPadding(0, dp(18), 0, dp(12))
+            addView(LinearLayout(this@MainActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_migi_foreground)
+                }, LinearLayout.LayoutParams(dp(80), dp(80)).apply { marginStart = -dp(12) })
                 addView(LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(dp(22), dp(22), dp(22), dp(24))
-                    addView(sectionLabel(R.string.home_pager_label), matchWidth())
-                    addGap(14)
-                    addView(pagerMessage, matchWidth())
-                    addView(android.widget.Button(this@MainActivity).apply {
-                        text = "Документы"
-                        setOnClickListener { startActivity(Intent(this@MainActivity, DocumentsActivity::class.java)) }
-                    }, matchWidth())
-                }, matchWidth())
+                    addView(TextView(this@MainActivity).apply {
+                        setText(R.string.home_title)
+                        applyMigiText(34f, weight = Typeface.BOLD)
+                        letterSpacing = -0.035f
+                    })
+                    addView(LinearLayout(this@MainActivity).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        connectionDot = View(this@MainActivity)
+                        addView(connectionDot, LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(7) })
+                        addView(status, matchWidth())
+                    })
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(iconButton(R.drawable.ic_nav_settings, getString(R.string.tab_settings)).apply {
+                    setOnClickListener { showTab(4) }
+                }, LinearLayout.LayoutParams(dp(48), dp(48)))
             }, matchWidth())
+            addGap(20)
+            addView(sectionLabel(R.string.home_reports), matchWidth())
         }
+        reportFeed = ReportFeed(this, homeHeader)
         val playbackPage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(padding, dp(24), padding, dp(36))
@@ -785,9 +765,19 @@ class MainActivity : Activity() {
                     setPadding(dp(18), dp(18), dp(18), dp(18))
                 }, matchWidth())
             }, matchWidth())
+            addGap(24)
+            addView(sectionLabel(R.string.settings_extra), matchWidth())
+            addGap(10)
+            addView(pagerMessage, matchWidth())
+            addView(secondaryActionButton(R.string.open_chat).apply {
+                setOnClickListener { startActivity(Intent(this@MainActivity, AgentChatActivity::class.java)) }
+            }, matchWidth())
+            addView(secondaryActionButton(R.string.open_documents).apply {
+                setOnClickListener { startActivity(Intent(this@MainActivity, DocumentsActivity::class.java)) }
+            }, matchWidth())
         }
 
-        tabPages = listOf(statusPage, playbackPage, filesPage, updatesPage, settingsPage).map { page ->
+        tabPages = listOf(reportFeed.view) + listOf(playbackPage, filesPage, updatesPage, settingsPage).map { page ->
             ScrollView(this).apply {
                 isFillViewport = true
                 isVerticalScrollBarEnabled = false
@@ -847,6 +837,7 @@ class MainActivity : Activity() {
         val nextTab = index.coerceIn(tabPages.indices)
         if (selectedTab == TAB_VIDEO && nextTab != TAB_VIDEO) videoPanel?.hide()
         selectedTab = nextTab
+        if (foregroundStarted && selectedTab == TAB_STATUS) reportFeed.start()
         if (selectedTab == TAB_VIDEO) {
             if (videoPanel == null) {
                 val panel = VideoPanel(this) { fullscreen ->
@@ -871,6 +862,13 @@ class MainActivity : Activity() {
 
     private fun openRequestedTab(intent: Intent?) {
         if (tabPages.isEmpty()) return
+        val reportID = intent?.getLongExtra(EXTRA_REPORT_ID, 0) ?: 0L
+        if (reportID > 0) {
+            intent?.removeExtra(EXTRA_REPORT_ID)
+            showTab(TAB_STATUS)
+            reportFeed.open(reportID)
+            return
+        }
         if (intent?.hasExtra(EXTRA_OPEN_TAB) == true) {
             showTab(intent.getIntExtra(EXTRA_OPEN_TAB, TAB_STATUS))
             intent.removeExtra(EXTRA_OPEN_TAB)
@@ -885,13 +883,10 @@ class MainActivity : Activity() {
             applyMigiText(34f, weight = Typeface.BOLD)
             letterSpacing = -0.035f
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        if (title == R.string.home_title || title == R.string.tab_settings) {
-            titleRow.addView(iconButton(
-                if (title == R.string.home_title) R.drawable.ic_nav_settings else R.drawable.ic_back,
-                if (title == R.string.home_title) getString(R.string.tab_settings) else "Назад",
-                sizeDp = 48,
-            ).apply { setOnClickListener { showTab(if (title == R.string.home_title) 4 else TAB_STATUS) } },
-                LinearLayout.LayoutParams(dp(48), dp(48)))
+        if (title == R.string.tab_settings) {
+            titleRow.addView(iconButton(R.drawable.ic_back, "Назад").apply {
+                setOnClickListener { showTab(TAB_STATUS) }
+            }, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
         addView(titleRow, matchWidth())
         addGap(7)
@@ -1523,8 +1518,7 @@ class MainActivity : Activity() {
 
     private fun refreshPagerMessage() {
         pagerMessage.text = preferences.getString(KEY_PAGER_MESSAGE, null)
-            ?.takeIf { it.isNotBlank() }
-            ?: getString(R.string.pager_empty)
+        pagerMessage.visibility = if (pagerMessage.text.isBlank()) View.GONE else View.VISIBLE
     }
 
     private fun refreshFiles() {
@@ -1951,14 +1945,18 @@ class MainActivity : Activity() {
             updateStatus(R.string.device_not_paired)
             return
         }
+        val changedServer = preferences.getString(KEY_ENDPOINT, null) != value ||
+            preferences.getString(KEY_CERTIFICATE_PIN, null) != pin
         getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
             .putString(KEY_ENDPOINT, value)
             .putString(KEY_CERTIFICATE_PIN, pin)
             .apply()
+        if (changedServer) ReportInbox.reset()
         startForegroundService(
             Intent(this, ConnectionService::class.java).setAction(ConnectionService.ACTION_RECONFIGURE),
         )
         updateStatus(R.string.service_starting)
+        lastConnectionRunning = null
     }
 
     private fun handlePairingIntent(intent: Intent?) {
@@ -2010,6 +2008,7 @@ class MainActivity : Activity() {
                         .putString(KEY_CERTIFICATE_PIN, invitation.pin)
                         .commit(),
                 ) { "Failed to save paired server" }
+                ReportInbox.reset()
                 ReleaseInstaller(applicationContext).resetForPairing()
                 PlaybackQueueRepository(this).reset()
                 VideoLibrary(this).reset()
@@ -2026,6 +2025,8 @@ class MainActivity : Activity() {
                             .setAction(ConnectionService.ACTION_RECONFIGURE),
                     )
                     updateStatus(R.string.pairing_complete)
+                    // Re-pairing can reuse an already running service.
+                    lastConnectionRunning = null
                     requestBatteryOptimizationExemption()
                 }.onFailure {
                     updateStatus(getString(R.string.pairing_failed, it.message ?: "unknown error"))
@@ -2125,6 +2126,7 @@ class MainActivity : Activity() {
         const val KEY_PLAYBACK_HOT_SWAP_EVENT_ID = "playback_hot_swap_event_id"
         const val KEY_PLAYBACK_HOT_SWAP_STATE = "playback_hot_swap_state"
         const val DEFAULT_AUDIO_VOLUME = 100
+        const val EXTRA_REPORT_ID = "dev.migi.app.extra.REPORT_ID"
         const val EXTRA_OPEN_TAB = "dev.migi.app.extra.OPEN_TAB"
         const val TAB_MUSIC = 1
         const val TAB_VIDEO = 5

@@ -157,6 +157,8 @@ type Journal interface {
 	PublishAgentMessage(context.Context, AgentMessageDraft) (AgentMessage, Event, bool, error)
 	RecentAgentMessages(context.Context, int) ([]AgentMessage, error)
 	AgentMessage(context.Context, uint64) (AgentMessage, error)
+	AgentMessagesBefore(context.Context, uint64, int) ([]AgentMessage, error)
+	AgentMessageByEvent(context.Context, uint64) (AgentMessage, error)
 	ReleaseForDevice(context.Context, string, string) (Release, error)
 	ListReleaseStorage(context.Context) (map[string]int64, error)
 	Stats(context.Context) (ServerStats, error)
