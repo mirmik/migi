@@ -11,6 +11,7 @@ import os
 import re
 import ssl
 import stat
+import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -55,7 +56,7 @@ def config_path() -> Path:
 
 
 def load_config(path: Path) -> ClientConfig:
-    flags = os.O_RDONLY | os.O_CLOEXEC
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     fd = os.open(path, flags)
@@ -63,9 +64,9 @@ def load_config(path: Path) -> ClientConfig:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise ValueError("agent config is not a regular file")
-        if info.st_uid != os.getuid():
+        if os.name == "posix" and info.st_uid != os.getuid():
             raise ValueError("agent config is owned by another user")
-        if info.st_mode & 0o077:
+        if os.name == "posix" and info.st_mode & 0o077:
             raise ValueError("agent config permissions must be 0600 or stricter")
         with os.fdopen(fd, "r", encoding="utf-8") as stream:
             fd = -1
@@ -106,6 +107,35 @@ def load_config(path: Path) -> ClientConfig:
     return ClientConfig(endpoint=endpoint, token=token, fingerprint=fingerprint)
 
 
+def waiting_for_approval(payload: dict[str, Any]) -> bool:
+    # Windows Codex has no Unix app-server control socket. Only the request
+    # itself is observable there, before a possible automatic review.
+    if os.name == "nt":
+        return True
+    import fcntl
+
+    thread = payload.get("session_id")
+    if not isinstance(thread, str) or not thread:
+        return False
+    # The daemon reports a thread-wide flag. Share one observer for overlapping requests.
+    state = DEFAULT_LOG_PATH.parent
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    key = hashlib.sha256(thread.encode()).hexdigest()
+    with (state / f"approval-{key}.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        helper = Path(__file__).resolve().with_name("wait_for_approval.cjs")
+        result = subprocess.run(
+            ["node", str(helper), thread], timeout=34, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    if result.returncode not in (0, 1):
+        raise RuntimeError("Could not check Codex approval status")
+    return result.returncode == 0
+
+
 def notification_for(payload: dict[str, Any]) -> Notification | None:
     event_name = payload.get("hook_event_name")
     cwd = payload.get("cwd")
@@ -118,13 +148,33 @@ def notification_for(payload: dict[str, Any]) -> Notification | None:
             title=f"Codex finished: {project}"[:256],
             body=f"Codex completed a turn in {cwd}."[:8192],
         )
+    if event_name == "PreToolUse" and payload.get("tool_name") in (
+        "request_user_input", "request_user_input_async",
+    ):
+        args = payload.get("tool_input")
+        questions = args.get("questions") if isinstance(args, dict) else None
+        if not isinstance(questions, list):
+            return None
+        lines = []
+        for item in questions:
+            if isinstance(item, dict):
+                question = item.get("question") or item.get("title")
+                if isinstance(question, str) and question.strip():
+                    lines.append(question.strip())
+        if not lines:
+            return None
+        return Notification(
+            kind="agent.attention_required",
+            title=f"Codex asks: {project}"[:256],
+            body="\n\n".join(lines)[:8192],
+        )
     if event_name == "PermissionRequest":
-        tool_name = payload.get("tool_name")
-        detail = f" for {tool_name}" if isinstance(tool_name, str) and tool_name else ""
+        if not waiting_for_approval(payload):
+            return None
         return Notification(
             kind="agent.attention_required",
             title=f"Codex needs approval: {project}"[:256],
-            body=f"Codex requested approval{detail} in {cwd}."[:8192],
+            body=f"Codex is waiting for approval in {cwd}."[:8192],
         )
     return None
 
@@ -237,12 +287,13 @@ def record_failure(message: str) -> None:
         os.chmod(path.parent, 0o700)
     except OSError:
         pass
-    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_CLOEXEC", 0)
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     fd = os.open(path, flags, 0o600)
     try:
-        os.fchmod(fd, 0o600)
+        if os.name == "posix":
+            os.fchmod(fd, 0o600)
         timestamp = datetime.now(timezone.utc).isoformat()
         os.write(fd, f"{timestamp} {message}\n".encode("utf-8", errors="replace"))
     finally:

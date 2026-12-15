@@ -1,5 +1,5 @@
 {
-  "description": "Send Codex approval notifications through Migi.",
+  "description": "Send Codex questions and pending manual approvals through Migi.",
   "hooks": {
     "PermissionRequest": [
       {
@@ -8,6 +8,20 @@
           {
             "type": "command",
             "command": "~/.local/libexec/migi/migi-codex-hook",
+            "timeout": 45,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^request_user_input(_async)?$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/libexec/migi/migi-codex-hook",
+            "async": true,
             "timeout": 10
           }
         ]

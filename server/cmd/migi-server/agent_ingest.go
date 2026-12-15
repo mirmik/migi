@@ -59,7 +59,7 @@ func newAgentMuxWithStores(
 	transfers *transferStore,
 	security *agentSecurity,
 ) http.Handler {
-	return newAgentMuxWithAllStores(broker, releases, transfers, nil, security)
+	return newAgentMuxWithAllStores(broker, releases, transfers, nil, security, nil, nil)
 }
 
 func newAgentMuxWithAllStores(
@@ -68,11 +68,15 @@ func newAgentMuxWithAllStores(
 	transfers *transferStore,
 	media *mediaStore,
 	security *agentSecurity,
-	notebooks ...*notebook.Store,
+	notes *notebook.Store,
+	plugins *pluginStore,
 ) http.Handler {
 	mux := http.NewServeMux()
-	if len(notebooks) > 0 && notebooks[0] != nil {
-		mux.Handle("POST /v1/notebook/{operation}", security.rateLimit("notebook", security.publishRequests, authenticateAgent(broker, security, notebooks[0].Handler(func(r *http.Request) notebook.Actor {
+	if plugins != nil {
+		plugins.routes(mux, broker, security)
+	}
+	if notes != nil {
+		mux.Handle("POST /v1/notebook/{operation}", security.rateLimit("notebook", security.publishRequests, authenticateAgent(broker, security, notes.Handler(func(r *http.Request) notebook.Actor {
 			a, _ := r.Context().Value(agentContextKey{}).(events.AgentTokenInfo)
 			return notebook.Actor{ID: a.ID}
 		}))))
@@ -94,12 +98,12 @@ func newAgentMuxWithAllStores(
 		mux.Handle("POST /v1/releases", security.rateLimit(
 			"release-publish",
 			security.publishRequests,
-			releases.authenticatePublisher(releases.publishHandler()),
+			authenticatePublisher(broker, releases.publishHandler()),
 		))
 		mux.Handle("GET /v1/releases/preflight", security.rateLimit(
 			"release-preflight",
 			security.publishRequests,
-			releases.authenticatePublisher(releases.migiVersionFloor()),
+			authenticatePublisher(broker, releases.migiVersionFloor()),
 		))
 	}
 	if transfers != nil {

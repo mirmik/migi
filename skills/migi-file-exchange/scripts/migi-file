@@ -218,6 +218,9 @@ def run(argv: list[str] | None = None) -> int:
 
 
 def main() -> int:
+    # Redirected output on Windows inherits a legacy code page. A Unicode
+    # filename must never turn a successful upload into an apparent failure.
+    sys.stdout.reconfigure(encoding="utf-8")
     try:
         return run()
     except (MigiClientError, OSError, json.JSONDecodeError) as exc:

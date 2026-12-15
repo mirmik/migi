@@ -37,6 +37,10 @@ Inspect logs with `journalctl --user -u migi.service`. The user deployment uses
 separate `~/.local/state/migi/migi-media` directory; the service umask and
 state-directory mode keep every store private to the login user.
 
+To enable [signed Codex plugin updates](plugin-updates.md), set
+`MIGI_PLUGIN_PUBLIC_KEY` to the path of the publisher's Ed25519 public key
+and restart the service. This adds routes on the existing agent TLS listener.
+
 The user unit enables release delivery with the pinned Android Build Tools
 36.0.0 under `~/Android/Sdk`. Both verifier paths are explicit systemd
 specifier paths in the unit, not publisher-controlled environment values.

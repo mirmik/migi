@@ -292,7 +292,7 @@ func TestOriginAlbumIndexIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewTLSServer(newAgentMuxWithAllStores(broker, nil, nil, store, newAgentSecurity()))
+	server := httptest.NewTLSServer(newAgentMuxWithAllStores(broker, nil, nil, store, newAgentSecurity(), nil, nil))
 	defer server.Close()
 	root := t.TempDir()
 	config, err := json.Marshal(map[string]string{

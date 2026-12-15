@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Manage the Migi Codex plugin and its local event preferences."""
+from __future__ import annotations
+
+import argparse
+import http.client
+import json
+from pathlib import Path
+import subprocess
+import sys
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+CODEX = ROOT / "integrations" / "codex"
+SOURCE = (CODEX / "plugin" / ".codex-plugin" / "plugin.json").is_file()
+if SOURCE:
+    sys.path[:0] = [str(CODEX), str(CODEX / "plugin" / "hooks")]
+else:
+    sys.path.insert(0, str(ROOT / "hooks"))
+sys.path.insert(0, str(ROOT / "skills/migi-file-exchange/scripts"))
+
+import migi_events as events  # noqa: E402
+import migi_install as plugin  # noqa: E402
+import migi_update as updates  # noqa: E402
+
+TOOLS = {
+    "file": ("file-exchange", "file"),
+    "play": ("audio-player", "play"),
+    "album": ("audio-player", "album"),
+    "video": ("audio-player", "video"),
+    "origin": ("audio-player", "origin"),
+    "notebook": ("notebook", "notebook"),
+    "publish": ("android-publisher", "publish-app"),
+}
+
+
+def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] in TOOLS:
+        skill, tool = TOOLS[sys.argv[1]]
+        script = ROOT / "skills" / f"migi-{skill}" / "scripts" / f"migi-{tool}"
+        return subprocess.call([sys.executable, str(script), *sys.argv[2:]])
+
+    parser = argparse.ArgumentParser(description=__doc__,
+        epilog="Existing clients (use COMMAND --help): " + ", ".join(TOOLS))
+    commands = parser.add_subparsers(dest="command")
+    install = commands.add_parser("install", help="install or refresh the local Codex plugin")
+    install.add_argument("--migrate", action="store_true", help="back up and retire recognized standalone Migi hooks")
+    commands.add_parser("uninstall", help="unregister this plugin and keep settings and credentials")
+    status = commands.add_parser("status", help="show plugin versions, legacy hooks and event settings")
+    status.add_argument("--offline", action="store_true", help="skip the signed version check")
+    commands.add_parser("update", help="download and install the latest signed Migi plugin")
+    commands.add_parser("rollback", help="restore the previous local Migi plugin")
+    channel = commands.add_parser("plugin", help="manage signed Migi plugin releases")
+    actions = channel.add_subparsers(dest="action", required=True)
+    actions.add_parser("init-key", help="create a signing key once on the publisher")
+    actions.add_parser("notice", help="check for updates quietly from the Codex SessionStart hook")
+    publish = actions.add_parser("publish", help="package, sign and publish a checkout")
+    publish.add_argument("--source", type=Path, default=ROOT if SOURCE else Path.cwd())
+    publish.add_argument("--config", help="publisher.json path")
+    commands.add_parser("pack", help="build a portable directory or .zip installer").add_argument("output", type=Path)
+    for name, modes in events.MODES.items():
+        choices = modes + (("test",) if name == "bell" else ())
+        cmd = commands.add_parser(name, help="local sound" if name == "bell" else "send reports and alerts to Migi")
+        cmd.add_argument("mode", choices=choices, nargs="?")
+    args = parser.parse_args()
+    if args.command == "pack":
+        output = args.output.expanduser().absolute()
+        if output.suffix.lower() == ".zip":
+            updates.pack_zip(ROOT, output)
+        else:
+            plugin.pack(ROOT, output)
+    elif args.command == "install":
+        plugin.install(ROOT, migrate=args.migrate)
+    elif args.command == "uninstall":
+        plugin.uninstall()
+    elif args.command == "update":
+        updates.update()
+    elif args.command == "rollback":
+        plugin.rollback()
+    elif args.command == "plugin":
+        if args.action == "init-key":
+            updates.init_key()
+        elif args.action == "publish":
+            updates.publish(args.source.expanduser().resolve(), args.config)
+        elif args.action == "notice":
+            print(json.dumps(updates.notice()))
+    elif args.command in events.MODES:
+        if args.mode == "test":
+            events.play_bell()
+            return 0
+        if args.mode:
+            events.set_mode(args.command, args.mode)
+        print(f"{args.command}: {events.settings()[args.command]}")
+    else:
+        plugin.status()
+        updates.status(getattr(args, "offline", False))
+        for name, mode in events.settings().items():
+            print(f"{name}: {mode}")
+        print("agent.json:", "present" if events.credentials().is_file() else "missing")
+        print("settings:", events.SETTINGS)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, http.client.HTTPException,
+            zipfile.BadZipFile) as exc:
+        sys.exit(f"migi: {exc}")

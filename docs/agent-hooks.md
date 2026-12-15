@@ -116,20 +116,22 @@ server. Only `start` creates `media.queue.set`.
 
 ## Codex notifications and lifecycle hooks
 
-The integration under `integrations/codex/` uses only the Python standard
-library. It checks config ownership and permissions, establishes TLS, compares
+The Python notifier under `integrations/codex/` uses the standard library. It checks config ownership and permissions, establishes TLS, compares
 the leaf-certificate SHA-256 fingerprint before transmitting the bearer token,
 and then sends one request. It does not run a daemon or keep a connection open.
 
-Install the shared runtime script and the approval-hook definition:
+The approval check also needs Node.js, the `ws` module (Debian `node-ws`),
+and a Codex app-server daemon hosting the thread. Keep the helper next to
+the Python script. For a fresh install from the repository root use
 
 ```bash
 install -d -m 0700 ~/.local/libexec/migi
-install -m 0755 integrations/codex/migi_codex_hook.py \
+ln -s "$PWD/integrations/codex/migi_codex_hook.py" \
   ~/.local/libexec/migi/migi-codex-hook
 install -m 0600 integrations/codex/hooks.json ~/.codex/hooks.json
 ```
 
+For existing installations merge the two entries into the existing hooks file.
 Add the same executable as the user-level Codex notifier in
 `~/.codex/config.toml`:
 
@@ -151,8 +153,17 @@ short `agent.message` event to connected phones. The browser panel lists the
 stored responses under `/admin/messages/` and renders mathematical notation
 with locally bundled KaTeX assets.
 
-The global hook definition maps `PermissionRequest` to
-`agent.attention_required`. Codex requires review of a new or changed command
+Both hooks run in the background and send `agent.attention_required`.
+`PreToolUse` forwards question text from `request_user_input` and
+`request_user_input_async`. Free-form assistant messages are outside this hook.
+`PermissionRequest` precedes automatic review. For up to 30 seconds the helper
+checks the session via the local Codex control socket using `thread/read`
+without turns. Only `waitingOnApproval` triggers delivery. A missing daemon,
+a thread hosted elsewhere or a prompt appearing after the timeout can result
+in a missed notification. The flag is per thread, so the alert names the
+project without attributing the prompt to a specific tool.
+
+ Codex requires review of a new or changed command
 hook. Start a new Codex session, open `/hooks`, inspect the command and trust it.
 Until that review is completed, Codex deliberately skips the hook. The
 user-level `notify` setting does not use the hook trust flow.

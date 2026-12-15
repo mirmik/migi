@@ -1,0 +1,12 @@
+{
+  "name": "migi-local",
+  "interface": { "displayName": "Migi" },
+  "plugins": [
+    {
+      "name": "migi",
+      "source": { "source": "local", "path": "./migi" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Developer Tools"
+    }
+  ]
+}

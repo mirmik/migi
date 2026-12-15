@@ -335,6 +335,19 @@ class SkillClientTests(unittest.TestCase):
             check=False,
         )
 
+    def test_file_acknowledgement_is_utf8_on_legacy_console(self) -> None:
+        script = self.copied_skill(FILE_SKILL) / "scripts/migi-file"
+        source = self.root / "ответ.txt"
+        source.write_bytes(b"test")
+        result = subprocess.run(
+            [sys.executable, str(script), "-endpoint", self.endpoint, "put", str(source)],
+            cwd=self.root, env={**self.environment, "PYTHONIOENCODING": "cp1252"},
+            capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(source.name, result.stdout.decode("utf-8"))
+        self.assertEqual(len(self.state["file_uploads"]), 1)
+
     def test_file_skill_runs_from_copy_without_repository_or_installed_cli(self) -> None:
         skill = self.copied_skill(FILE_SKILL)
         source = self.root / "ответ.txt"

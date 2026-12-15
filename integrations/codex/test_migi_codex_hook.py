@@ -12,7 +12,8 @@ import provision_local
 
 
 class HookTests(unittest.TestCase):
-    def test_maps_supported_lifecycle_events(self):
+    @mock.patch.object(hook, "waiting_for_approval", return_value=True)
+    def test_maps_supported_lifecycle_events(self, waiting):
         completed = hook.notification_for({"hook_event_name": "Stop", "cwd": "/work/migi"})
         self.assertEqual(completed.kind, "agent.completed")
         self.assertIn("migi", completed.title)
@@ -21,8 +22,25 @@ class HookTests(unittest.TestCase):
             {"hook_event_name": "PermissionRequest", "cwd": "/work/migi", "tool_name": "Bash"}
         )
         self.assertEqual(attention.kind, "agent.attention_required")
-        self.assertIn("Bash", attention.body)
+        self.assertIn("/work/migi", attention.body)
         self.assertIsNone(hook.notification_for({"hook_event_name": "SessionStart"}))
+
+    def test_skip_resolved_approval(self):
+        payload = {"hook_event_name": "PermissionRequest", "session_id": "test"}
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(hook, "DEFAULT_LOG_PATH", Path(directory) / "log"), \
+                mock.patch.object(hook.subprocess, "run", return_value=mock.Mock(returncode=1)):
+            self.assertIsNone(hook.notification_for(payload))
+
+    def test_questions(self):
+        for name, field in (("request_user_input", "question"), ("request_user_input_async", "title")):
+            payload = {"hook_event_name": "PreToolUse", "tool_name": name,
+                       "tool_input": {"questions": [{field: "Один?"}, {field: "Два?"}]}}
+            event = hook.notification_for(payload)
+            self.assertEqual(event.kind, "agent.attention_required")
+            self.assertEqual(event.body, "Один?\n\nДва?")
+            payload["tool_name"] = "Bash"
+            self.assertIsNone(hook.notification_for(payload))
 
     def test_failure_output_matches_event_schema(self):
         self.assertNotIn("continue", hook.failure_output("PermissionRequest"))

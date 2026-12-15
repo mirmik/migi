@@ -65,6 +65,7 @@ func run() error {
 	databasePath := flag.String("db", "migi.db", "SQLite event journal path")
 	notebookPath := flag.String("notebook-db", "", "notebook SQLite path; default is <db>.notebook.sqlite")
 	artifactDirectory := flag.String("artifact-dir", artifactDirectoryDefault, "immutable APK artifact directory")
+	pluginKey := flag.String("plugin-public-key", os.Getenv("MIGI_PLUGIN_PUBLIC_KEY"), "trusted Migi plugin Ed25519 public key (PEM), empty disables plugin distribution")
 	artifactMaxBytes := flag.Int64("artifact-max-bytes", defaultMaxAPKBytes, "maximum bytes per uploaded APK")
 	artifactTotalBytes := flag.Int64("artifact-total-bytes", defaultMaxArtifactBytes, "maximum total artifact bytes before publication stops")
 	transferDirectory := flag.String("file-dir", transferDirectoryDefault, "shared file directory")
@@ -226,9 +227,17 @@ func run() error {
 	}
 	var agentServer *http.Server
 	if *agentListen != "" {
+		var plugins *pluginStore
+		if *pluginKey != "" {
+			plugins, err = openPluginStore(*artifactDirectory, *pluginKey)
+			if err != nil {
+				return fmt.Errorf("configure plugin distribution: %w", err)
+			}
+			slog.Info("Migi plugin distribution enabled")
+		}
 		agentServer = &http.Server{
 			Addr:              *agentListen,
-			Handler:           newAgentMuxWithAllStores(broker, releases, transfers, media, newAgentSecurity(), notes),
+			Handler:           newAgentMuxWithAllStores(broker, releases, transfers, media, newAgentSecurity(), notes, plugins),
 			ReadHeaderTimeout: 5 * time.Second,
 			IdleTimeout:       30 * time.Second,
 			MaxHeaderBytes:    16 << 10,

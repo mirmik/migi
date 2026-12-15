@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "migi-notebook": {
+      "command": "python3",
+      "args": [
+        "./skills/migi-notebook/scripts/migi-notebook"
+      ]
+    }
+  }
+}

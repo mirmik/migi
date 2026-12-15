@@ -1,0 +1,44 @@
+{
+  "description": "Deliver final reports, questions and approval requests. Play the optional local Migi bell.",
+  "hooks": {
+    "SessionStart": [{
+      "matcher": "^(startup|resume)$",
+      "hooks": [{
+        "type": "command",
+        "command": "python3 \"${PLUGIN_ROOT}/scripts/migi\" plugin notice",
+        "commandWindows": "python \"${PLUGIN_ROOT}/scripts/migi\" plugin notice",
+        "async": true,
+        "timeout": 8
+      }]
+    }],
+    "Stop": [{
+      "hooks": [{
+        "type": "command",
+        "command": "python3 \"${PLUGIN_ROOT}/hooks/migi_events.py\"",
+        "commandWindows": "python \"${PLUGIN_ROOT}/hooks/migi_events.py\"",
+        "async": true,
+        "timeout": 15
+      }]
+    }],
+    "PreToolUse": [{
+      "matcher": "^request_user_input(_async)?$",
+      "hooks": [{
+        "type": "command",
+        "command": "python3 \"${PLUGIN_ROOT}/hooks/migi_events.py\"",
+        "commandWindows": "python \"${PLUGIN_ROOT}/hooks/migi_events.py\"",
+        "async": true,
+        "timeout": 15
+      }]
+    }],
+    "PermissionRequest": [{
+      "matcher": "*",
+      "hooks": [{
+        "type": "command",
+        "command": "python3 \"${PLUGIN_ROOT}/hooks/migi_events.py\"",
+        "commandWindows": "python \"${PLUGIN_ROOT}/hooks/migi_events.py\"",
+        "async": true,
+        "timeout": 45
+      }]
+    }]
+  }
+}

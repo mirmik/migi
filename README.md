@@ -47,7 +47,16 @@ Android can upload through the system share sheet and save verified downloads;
 agents use the loopback-only `migi-file` command, and the administration panel
 can upload, list, and download the same objects. File bodies stay outside the
 event journal, while `file.available` events announce committed objects.
-Codex agents can install the repository-owned `migi-file-exchange`,
+For Codex on Linux and Windows, install the [Migi plugin](integrations/codex/plugin/README.md)
+with `./scripts/migi install` or `python scripts/migi install`. It includes the
+four skills, notebook MCP, report and attention hooks and an optional local bell.
+Review the commands in `/hooks` in a fresh session. Use `migi status` to check
+an existing machine and `migi bell attention` to ring only for questions and
+approval requests. For [signed plugin releases](docs/plugin-updates.md), install
+one trusted kit on Linux or Windows, then use `migi update` and `migi rollback`.
+See the plugin guide for migration and offline installation.
+
+For standalone installations, Codex agents can install the repository-owned `migi-file-exchange`,
 `migi-android-publisher`, `migi-audio-player`, and `migi-notebook` skills with
 `./scripts/install-migi-file-exchange-skill`.
 To add just the notebook skill alongside existing installations, run

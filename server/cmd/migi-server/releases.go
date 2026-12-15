@@ -159,7 +159,7 @@ func (s *releaseStore) reconcile(ctx context.Context) error {
 	return nil
 }
 
-func (s *releaseStore) authenticatePublisher(next http.Handler) http.Handler {
+func authenticatePublisher(broker *events.Broker, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get("Authorization")
 		plain, ok := strings.CutPrefix(header, "Bearer ")
@@ -172,7 +172,7 @@ func (s *releaseStore) authenticatePublisher(next http.Handler) http.Handler {
 			writePublisherUnauthorized(w)
 			return
 		}
-		publisher, err := s.broker.AuthenticatePublisher(r.Context(), tokenID, tokenHash[:])
+		publisher, err := broker.AuthenticatePublisher(r.Context(), tokenID, tokenHash[:])
 		if errors.Is(err, events.ErrPublisherUnauthorized) {
 			writePublisherUnauthorized(w)
 			return

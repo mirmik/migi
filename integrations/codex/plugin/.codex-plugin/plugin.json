@@ -1,0 +1,8 @@
+{
+  "name": "migi",
+  "version": "0.2.1",
+  "description": "Migi files, playback, Android releases, shared notebook and agent notifications.",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "hooks": "./hooks/hooks.json"
+}

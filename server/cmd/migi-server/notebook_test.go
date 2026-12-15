@@ -19,7 +19,7 @@ func TestNotebookAgentAuthorizationAndSharedKnowledge(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	mux := newAgentMuxWithAllStores(broker, nil, nil, nil, newAgentSecurity(), s)
+	mux := newAgentMuxWithAllStores(broker, nil, nil, nil, newAgentSecurity(), s, nil)
 	issue := func(name string) (string, string) {
 		id, plain, hash, e := agentauth.Generate()
 		if e != nil {

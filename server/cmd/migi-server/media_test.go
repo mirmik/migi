@@ -773,7 +773,7 @@ func TestRemoteOriginStreamsEachContentRequestWithoutServerPersistence(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := newAgentMuxWithAllStores(broker, nil, nil, store, newAgentSecurity())
+	handler := newAgentMuxWithAllStores(broker, nil, nil, store, newAgentSecurity(), nil, nil)
 	content := []byte("remote flac bytes")
 	digest := fmt.Sprintf("%x", sha256.Sum256(content))
 	request := httptest.NewRequest(
@@ -989,7 +989,7 @@ func TestRemoteOriginRejectsDigestMismatchWithoutCommittingBlob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := newAgentMuxWithAllStores(broker, nil, nil, store, newAgentSecurity())
+	handler := newAgentMuxWithAllStores(broker, nil, nil, store, newAgentSecurity(), nil, nil)
 	wanted := []byte("wanted!")
 	digest := fmt.Sprintf("%x", sha256.Sum256(wanted))
 	request := httptest.NewRequest(
