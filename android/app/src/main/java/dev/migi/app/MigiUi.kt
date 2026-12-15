@@ -19,6 +19,7 @@ import android.graphics.drawable.RippleDrawable
 import android.util.AttributeSet
 import android.view.View
 import android.widget.TextView
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import java.io.File
 import kotlin.math.max
@@ -93,6 +94,37 @@ internal fun TextView.applyMigiText(
 	setTextColor(color)
 	typeface = Typeface.create("sans-serif", weight)
 	includeFontPadding = false
+}
+
+internal fun Context.materialActionButton(text: Int, icon: Int = 0, primary: Boolean): MaterialButton =
+    MaterialButton(this).apply {
+        setText(text)
+        isAllCaps = false
+        textSize = 14f
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        minimumHeight = dp(52)
+        minHeight = dp(52)
+        insetTop = 0
+        insetBottom = 0
+        cornerRadius = dp(16)
+        backgroundTintList = ColorStateList.valueOf(
+            if (primary) MigiPalette.primary else MigiPalette.surfaceHigh,
+        )
+        setTextColor(if (primary) MigiPalette.onPrimary else MigiPalette.text)
+        strokeWidth = if (primary) 0 else dp(1)
+        strokeColor = ColorStateList.valueOf(MigiPalette.outline)
+        if (icon != 0) {
+            setIconResource(icon)
+            iconTint = ColorStateList.valueOf(if (primary) MigiPalette.onPrimary else MigiPalette.primary)
+            iconPadding = dp(8)
+            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+        }
+    }
+
+internal fun formatFileSize(bytes: Long): String = when {
+    bytes >= 1024 * 1024 -> "%.1f MiB".format(bytes.toDouble() / (1024 * 1024))
+    bytes >= 1024 -> "%.1f KiB".format(bytes.toDouble() / 1024)
+    else -> "$bytes B"
 }
 
 internal fun decodeArtwork(file: File, maximumSide: Int = 1_200): Bitmap? {

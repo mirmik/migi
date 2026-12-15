@@ -60,7 +60,7 @@ class MainActivity : Activity() {
     private lateinit var pagerMessage: TextView
     private lateinit var reportFeed: ReportFeed
     private lateinit var releaseList: LinearLayout
-    private lateinit var fileList: LinearLayout
+    private lateinit var fileList: FileExchangeList
     private lateinit var fileUploadStatus: TextView
     private lateinit var playbackSummary: TextView
     private lateinit var playbackTracks: LinearLayout
@@ -104,7 +104,6 @@ class MainActivity : Activity() {
     private var foregroundStarted = false
     private var playbackTrackRows: List<PlaybackTrackRow> = emptyList()
     private var pendingDownload: SharedFile? = null
-    private var fileThumbnails: FileThumbnailLoader? = null
     private val fileRefreshGeneration = AtomicLong()
     private val releaseExecutor = Executors.newSingleThreadExecutor()
     private val releaseRefreshGeneration = AtomicLong()
@@ -228,7 +227,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         fileRefreshGeneration.incrementAndGet()
-        fileThumbnails?.close()
+        fileList.close()
         reportFeed.destroy()
         videoPanel?.destroy()
         releaseExecutor.shutdownNow()
@@ -598,71 +597,66 @@ class MainActivity : Activity() {
             }
             addView(musicPlaylistsPage, matchWidth())
         }
-        val filesPage = LinearLayout(this).apply {
+        val filesHeader = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(padding, dp(24), padding, dp(36))
+            setPadding(0, dp(24), 0, 0)
             addView(screenHeader(R.string.tab_files, R.string.files_subtitle), matchWidth())
             addGap(24)
-            addView(MaterialCardView(this@MainActivity).apply {
-                applyMigiCard(color = MigiPalette.surfaceHigh, radiusDp = 24)
-                addView(LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(20), dp(20), dp(20), dp(20))
-                    addView(TextView(this@MainActivity).apply {
-                        setText(R.string.files_send_title)
-                        applyMigiText(20f, weight = Typeface.BOLD)
-                    }, matchWidth())
-                    addGap(7)
-                    addView(TextView(this@MainActivity).apply {
-                        setText(R.string.files_send_body)
-                        applyMigiText(14f, MigiPalette.muted)
-                        setLineSpacing(0f, 1.15f)
-                    }, matchWidth())
-                    addGap(18)
-                    addView(LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        addView(primaryActionButton(R.string.choose_file, R.drawable.ic_upload).apply {
-                            setOnClickListener {
-                                startActivityForResult(
-                                    Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                                        addCategory(Intent.CATEGORY_OPENABLE)
-                                        type = "*/*"
-                                    },
-                                    REQUEST_CHOOSE_FILE,
-                                )
-                            }
-                        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            marginEnd = dp(6)
-                        })
-                        addView(secondaryActionButton(R.string.choose_photo, R.drawable.ic_photo).apply {
-                            setOnClickListener {
-                                startActivityForResult(
-                                    Intent(MediaStore.ACTION_PICK_IMAGES).apply {
-                                        type = "image/*"
-                                        putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
-                                    },
-                                    REQUEST_CHOOSE_PHOTO,
-                                )
-                            }
-                        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            marginStart = dp(6)
-                        })
-                    }, matchWidth())
-                    fileUploadStatus = TextView(this@MainActivity).apply {
-                        applyMigiText(14f, MigiPalette.muted)
-                        setPadding(0, dp(12), 0, 0)
-                        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                        visibility = View.GONE
-                    }
-                    addView(fileUploadStatus, matchWidth())
+            addView(LinearLayout(this@MainActivity).apply {
+                background = roundedDrawable(MigiPalette.surfaceHigh, dp(24).toFloat(), MigiPalette.outline, dp(1))
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(20), dp(20), dp(20))
+                addView(TextView(this@MainActivity).apply {
+                    setText(R.string.files_send_title)
+                    applyMigiText(20f, weight = Typeface.BOLD)
                 }, matchWidth())
+                addGap(7)
+                addView(TextView(this@MainActivity).apply {
+                    setText(R.string.files_send_body)
+                    applyMigiText(14f, MigiPalette.muted)
+                    setLineSpacing(0f, 1.15f)
+                }, matchWidth())
+                addGap(18)
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(primaryActionButton(R.string.choose_file, R.drawable.ic_upload).apply {
+                        setOnClickListener {
+                            startActivityForResult(
+                                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    type = "*/*"
+                                },
+                                REQUEST_CHOOSE_FILE,
+                            )
+                        }
+                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(6)
+                    })
+                    addView(secondaryActionButton(R.string.choose_photo, R.drawable.ic_photo).apply {
+                        setOnClickListener {
+                            startActivityForResult(
+                                Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                                    type = "image/*"
+                                    putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
+                                },
+                                REQUEST_CHOOSE_PHOTO,
+                            )
+                        }
+                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginStart = dp(6)
+                    })
+                }, matchWidth())
+                fileUploadStatus = TextView(this@MainActivity).apply {
+                    applyMigiText(14f, MigiPalette.muted)
+                    setPadding(0, dp(12), 0, 0)
+                    accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                    visibility = View.GONE
+                }
+                addView(fileUploadStatus, matchWidth())
             }, matchWidth())
             addGap(26)
-            fileList = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-            }
-            addView(fileList, matchWidth())
         }
+        fileList = FileExchangeList(this, filesHeader, padding, ::openFile, ::saveFile)
         val updatesPage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(padding, dp(24), padding, dp(36))
@@ -777,15 +771,17 @@ class MainActivity : Activity() {
             }, matchWidth())
         }
 
-        tabPages = listOf(reportFeed.view) + listOf(playbackPage, filesPage, updatesPage, settingsPage).map { page ->
+        fun scrollingPage(page: View) =
             ScrollView(this).apply {
                 isFillViewport = true
                 isVerticalScrollBarEnabled = false
                 clipToPadding = false
                 addView(page, matchWidth())
             }
-        }
-        tabPages = tabPages + FrameLayout(this)
+        tabPages = listOf(
+            reportFeed.view, scrollingPage(playbackPage), fileList,
+            scrollingPage(updatesPage), scrollingPage(settingsPage), FrameLayout(this),
+        )
         val pageHost = FrameLayout(this).apply {
             for (page in tabPages) {
                 addView(
@@ -908,31 +904,6 @@ class MainActivity : Activity() {
 
     private fun secondaryActionButton(text: Int, icon: Int = 0): MaterialButton =
         materialActionButton(text, icon, primary = false)
-
-    private fun materialActionButton(text: Int, icon: Int, primary: Boolean): MaterialButton =
-        MaterialButton(this).apply {
-            setText(text)
-            isAllCaps = false
-            textSize = 14f
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            minimumHeight = dp(52)
-            minHeight = dp(52)
-            insetTop = 0
-            insetBottom = 0
-            cornerRadius = dp(16)
-            backgroundTintList = ColorStateList.valueOf(
-                if (primary) MigiPalette.primary else MigiPalette.surfaceHigh,
-            )
-            setTextColor(if (primary) MigiPalette.onPrimary else MigiPalette.text)
-            strokeWidth = if (primary) 0 else dp(1)
-            strokeColor = ColorStateList.valueOf(MigiPalette.outline)
-            if (icon != 0) {
-                setIconResource(icon)
-                iconTint = ColorStateList.valueOf(if (primary) MigiPalette.onPrimary else MigiPalette.primary)
-                iconPadding = dp(8)
-                iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-            }
-        }
 
     private fun iconButton(
         icon: Int,
@@ -1523,177 +1494,61 @@ class MainActivity : Activity() {
 
     private fun refreshFiles() {
         val generation = fileRefreshGeneration.incrementAndGet()
-        fileThumbnails?.clear()
-        fileList.removeAllViews()
-        fileList.addView(TextView(this).apply {
-            setText(R.string.files_loading)
-            applyMigiText(14f, MigiPalette.muted)
-        })
         thread(name = "migi-file-list") {
             val result = runCatching { FileExchangeClient(this).list() }
             runOnUiThread {
                 if (isDestroyed || generation != fileRefreshGeneration.get()) return@runOnUiThread
-                fileList.removeAllViews()
-                result.onFailure {
-                    fileList.addView(emptyStateCard(getString(R.string.files_failed, it.message ?: "unknown error")))
-                }.onSuccess { files ->
-                    if (files.isEmpty()) {
-                        fileList.addView(emptyStateCard(getString(R.string.files_empty)))
+                result.onSuccess(fileList::submit).onFailure {
+                    fileList.showError(getString(R.string.files_failed, it.message ?: "unknown error"))
+                }
+            }
+        }
+    }
+
+    private fun saveFile(file: SharedFile) {
+        pendingDownload = file
+        startActivityForResult(
+            Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = file.mime
+                putExtra(Intent.EXTRA_TITLE, file.name)
+            },
+            REQUEST_SAVE_FILE,
+        )
+    }
+
+    private fun openFile(file: SharedFile, preview: FilePreview) {
+        updateStatus(preview.openingLabel)
+        thread(name = "migi-viewer-download") {
+            val result = runCatching {
+                val client = FileExchangeClient(applicationContext)
+                when (preview) {
+                    FilePreview.GLB -> client.downloadGlbForViewing(file)
+                    FilePreview.PDF -> client.downloadPdfForViewing(file)
+                    FilePreview.IMAGE -> client.downloadImageForViewing(file)
+                    FilePreview.AUDIO, FilePreview.VIDEO -> client.downloadMediaForViewing(file)
+                    FilePreview.HTML -> client.downloadForViewing(file)
+                }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !fileList.finishOpening(file)) {
+                    result.getOrNull()?.delete()
+                    return@runOnUiThread
+                }
+                result.onSuccess { temporary ->
+                    updateStatus(getString(preview.openedLabel, file.name))
+                    val viewer = when (preview) {
+                        FilePreview.GLB -> GlbViewerActivity.intent(this, file.name, temporary)
+                        FilePreview.PDF -> PdfViewerActivity.intent(this, file.name, temporary)
+                        FilePreview.IMAGE -> ImageViewerActivity.intent(this, file.name, temporary)
+                        FilePreview.AUDIO, FilePreview.VIDEO -> SharedMediaViewerActivity.intent(this, file.name, temporary)
+                        FilePreview.HTML -> HtmlViewerActivity.intent(this, file.name, temporary)
                     }
-                    for (file in files) {
-                        val image = file.isViewableImage()
-                        val pdf = file.isViewablePdf()
-                        val glb = file.isViewableGlb()
-                        val audio = file.isPlayableAudio()
-                        val video = file.isViewableMp4()
-                        val canPreview = glb || pdf || image || audio || video || file.isViewableHTML()
-                        val thumbnail = if (image) ImageView(this).apply {
-                            scaleType = ImageView.ScaleType.FIT_CENTER
-                            background = roundedDrawable(MigiPalette.surfaceHigh, dp(12).toFloat())
-                            setPadding(dp(4), dp(4), dp(4), dp(4))
-                            contentDescription = getString(R.string.file_thumbnail, file.name)
-                        } else null
-                        val content = LinearLayout(this).apply {
-                            orientation = LinearLayout.VERTICAL
-                            setPadding(dp(18), dp(17), dp(18), dp(18))
-                        }
-                        val summary = TextView(this).apply {
-                            text = getString(
-                                R.string.file_summary,
-                                file.name,
-                                formatFileSize(file.size),
-                                file.source,
-                                file.expiresAt.toString(),
-                            )
-                            applyMigiText(15f, weight = Typeface.BOLD)
-                            setLineSpacing(0f, 1.15f)
-                            setTextIsSelectable(true)
-                            if (image) text = getString(R.string.file_thumbnail_summary, file.name, formatFileSize(file.size))
-                        }
-                        if (thumbnail != null) {
-                            content.addView(LinearLayout(this).apply {
-                                orientation = LinearLayout.HORIZONTAL
-                                gravity = Gravity.CENTER_VERTICAL
-                                addView(thumbnail, LinearLayout.LayoutParams(dp(100), dp(128)).apply { marginEnd = dp(14) })
-                                addView(summary, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                            }, matchWidth())
-                            val loader = fileThumbnails ?: FileThumbnailLoader(this, fileList).also { fileThumbnails = it }
-                            loader.bind(thumbnail, file)
-                            content.addGap(10)
-                            content.addView(TextView(this).apply {
-                                val expiry = java.time.format.DateTimeFormatter.ofLocalizedDateTime(
-                                    java.time.format.FormatStyle.SHORT,
-                                ).withZone(java.time.ZoneId.systemDefault()).format(file.expiresAt)
-                                text = getString(R.string.file_thumbnail_details, file.source, expiry)
-                                applyMigiText(12f, MigiPalette.muted)
-                            }, matchWidth())
-                        } else content.addView(summary)
-                        content.addGap(14)
-                        val actions = LinearLayout(this).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                        }
-                        if (canPreview) {
-                            val openLabel = when {
-                                glb -> R.string.open_glb_file
-                                pdf -> R.string.open_pdf_file
-                                image -> R.string.open_image_file
-                                audio -> R.string.play_audio_file
-                                video -> R.string.play_video_file
-                                else -> R.string.open_html_file
-                            }
-                            val openingLabel = when {
-                                glb -> R.string.opening_glb_file
-                                pdf -> R.string.opening_pdf_file
-                                image -> R.string.opening_image_file
-                                audio -> R.string.opening_audio_file
-                                video -> R.string.opening_video_file
-                                else -> R.string.opening_html_file
-                            }
-                            actions.addView(secondaryActionButton(openLabel).apply {
-                                thumbnail?.setOnClickListener { if (isEnabled) performClick() }
-                                setOnClickListener {
-                                    val button = this
-                                    button.isEnabled = false
-                                    button.setText(openingLabel)
-                                    updateStatus(openingLabel)
-                                    thread(name = "migi-viewer-download") {
-                                        val result = runCatching {
-                                            val client = FileExchangeClient(this@MainActivity)
-                                            when {
-                                                glb -> client.downloadGlbForViewing(file)
-                                                pdf -> client.downloadPdfForViewing(file)
-                                                image -> client.downloadImageForViewing(file)
-                                                audio || video -> client.downloadMediaForViewing(file)
-                                                else -> client.downloadForViewing(file)
-                                            }
-                                        }
-                                        runOnUiThread {
-                                            if (isFinishing || isDestroyed) {
-                                                result.getOrNull()?.delete()
-                                                return@runOnUiThread
-                                            }
-                                            button.isEnabled = true
-                                            button.setText(openLabel)
-                                            result.onSuccess { temporary ->
-                                                updateStatus(
-                                                    getString(when {
-                                                        glb -> R.string.glb_file_opened
-                                                        pdf -> R.string.pdf_file_opened
-                                                        image -> R.string.image_file_opened
-                                                        audio || video -> R.string.video_file_opened
-                                                        else -> R.string.html_file_opened
-                                                    }, file.name),
-                                                )
-                                                val context = this@MainActivity
-                                                val intent = when {
-                                                    glb -> GlbViewerActivity.intent(context, file.name, temporary)
-                                                    pdf -> PdfViewerActivity.intent(context, file.name, temporary)
-                                                    image -> ImageViewerActivity.intent(context, file.name, temporary)
-                                                    audio || video -> SharedMediaViewerActivity.intent(context, file.name, temporary)
-                                                    else -> HtmlViewerActivity.intent(context, file.name, temporary)
-                                                }
-                                                startActivity(intent)
-                                            }.onFailure {
-                                                val message = getString(
-                                                    R.string.file_transfer_failed,
-                                                    it.message ?: "unknown error",
-                                                )
-                                                updateStatus(message)
-                                                Toast.makeText(
-                                                    this@MainActivity,
-                                                    message,
-                                                    Toast.LENGTH_LONG,
-                                                ).show()
-                                            }
-                                        }
-                                    }
-                                }
-                            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                                marginEnd = dp(5)
-                            })
-                        }
-                        actions.addView(primaryActionButton(R.string.save_file).apply {
-                            setOnClickListener {
-                                pendingDownload = file
-                                startActivityForResult(
-                                    Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                                        addCategory(Intent.CATEGORY_OPENABLE)
-                                        type = file.mime
-                                        putExtra(Intent.EXTRA_TITLE, file.name)
-                                    },
-                                    REQUEST_SAVE_FILE,
-                                )
-                            }
-                        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            if (canPreview) marginStart = dp(5)
-                        })
-                        content.addView(actions, matchWidth())
-                        val item = MaterialCardView(this).apply {
-                            applyMigiCard(radiusDp = 20)
-                            addView(content, matchWidth())
-                        }
-                        fileList.addView(item, matchWidth().apply { bottomMargin = dp(10) })
-                    }
+                    startActivity(viewer)
+                }.onFailure {
+                    val message = getString(R.string.file_transfer_failed, it.message ?: "unknown error")
+                    updateStatus(message)
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -1761,12 +1616,6 @@ class MainActivity : Activity() {
         updateStatus(message)
         fileUploadStatus.text = message
         fileUploadStatus.visibility = View.VISIBLE
-    }
-
-    private fun formatFileSize(bytes: Long): String = when {
-        bytes >= 1024 * 1024 -> "%.1f MiB".format(bytes.toDouble() / (1024 * 1024))
-        bytes >= 1024 -> "%.1f KiB".format(bytes.toDouble() / 1024)
-        else -> "$bytes B"
     }
 
     private fun refreshReleases(reconcile: Boolean = false) {
@@ -2018,6 +1867,7 @@ class MainActivity : Activity() {
                 result.onSuccess {
                     endpoint.setText(invitation.endpoint)
                     certificatePin.setText(invitation.pin)
+                    fileList.reset()
                     refreshFiles()
                     refreshSavedPlaylists()
                     startForegroundService(
