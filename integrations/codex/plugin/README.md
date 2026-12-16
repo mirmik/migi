@@ -94,8 +94,9 @@ If the answer or turn IDs are missing, the hook sends a simple completion.
 PreToolUse handles both sync and async structured questions. PermissionRequest
 can precede automatic review. Linux waits up to 30 seconds for
 `waitingOnApproval` on the local control socket. Without that connection it
-can miss a manual prompt. Windows uses the request event directly, so an
-automatically resolved request can also ring there. Neither channel makes
+can miss a manual prompt. Windows suppresses both outputs when the session
+transcript identifies the turn's reviewer as `auto_review`. Missing reviewer
+information leaves alerts enabled. Neither channel makes
 approval decisions. Check `~/.local/state/migi/agent-hook.log` for failures.
 
 ## Migrate existing machines
