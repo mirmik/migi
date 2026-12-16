@@ -84,12 +84,31 @@ def pack(root: Path, directory: Path) -> None:
             copy(root / relative, package / relative)
 
 
+def find_cli(name: str) -> str | None:
+    if sys.platform != "win32":
+        return shutil.which(name)
+    # Early Python 3.12 can return npm's extensionless Unix script before
+    # name.cmd. Keep PATH order across installations, ignoring Unix and PS shims.
+    for entry in os.get_exec_path():
+        directory = Path(entry.strip('"'))
+        if not directory.is_absolute():
+            continue
+        for suffix in (".exe", ".cmd", ".bat"):
+            candidate = directory / (name + suffix)
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
 def codex(*args: str) -> None:
-    executable = shutil.which("codex")
+    executable = find_cli("codex")
     if not executable:
-        raise RuntimeError("Codex CLI is missing from PATH")
+        raise RuntimeError("No compatible Codex CLI found on PATH")
     # Prevent a marketplace in the caller's project from shadowing the staged package.
-    subprocess.run([executable, "plugin", *args], cwd=MARKET.parent, check=True)
+    try:
+        subprocess.run([executable, "plugin", *args], cwd=MARKET.parent, check=True)
+    except OSError as exc:
+        raise RuntimeError(f"Cannot start Codex CLI at {executable}: {exc}") from exc
 
 
 def parse_toml(text: str) -> dict:
@@ -325,7 +344,7 @@ def _install(root: Path, *, migrate: bool, fetch_key: Callable[[], bytes | None]
     if migrate:
         migrate_hooks()
     print("Migi launcher:", ENTRY)
-    if not shutil.which("migi"):
+    if not find_cli("migi"):
         print("Add this directory to PATH to use the migi command:", ENTRY.parent)
     print("Start a fresh Codex session and review the Migi commands in /hooks.")
     print("Disable any old standalone sound hook before turning the bell on.")

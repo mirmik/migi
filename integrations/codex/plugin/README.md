@@ -13,6 +13,12 @@ Use the Codex CLI with local marketplace and hook support. Tested with
 Ed25519 implementation. Linux manual approval alerts also use the `ws`
 module and the local Codex app-server daemon hosting the thread.
 
+On Windows, keep a Windows launcher for Codex on PATH, such as
+`codex.exe` or npm's `codex.cmd`. Starting with 0.2.3 the installer
+skips the extensionless Unix script installed alongside `codex.cmd`.
+If 0.2.2 failed to install with `WinError 193`, rerun `migi update`
+once the channel offers 0.2.3 or later. The update runs the new installer.
+
 From a checkout, use `./scripts/migi install` on Linux or
 `python scripts/migi install` in Windows PowerShell. The installer uses the Codex CLI to register
 `migi@migi-local` and copies the runtime under

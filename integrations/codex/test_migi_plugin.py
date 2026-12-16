@@ -100,6 +100,47 @@ class EventTests(unittest.TestCase):
         self.assertNotIn("private server detail", str(self.log.call_args))
 
 
+class LauncherTests(unittest.TestCase):
+    def test_windows_uses_npm_cmd_in_first_path_directory(self):
+        with tempfile.TemporaryDirectory() as work:
+            npm, native = Path(work) / "npm dir", Path(work) / "native"
+            npm.mkdir()
+            native.mkdir()
+            for name in ("codex", "codex.ps1", "codex.cmd", "node"):
+                (npm / name).touch()
+            (native / "codex.exe").touch()
+            (native / "node.exe").touch()
+            with mock.patch.object(plugin.sys, "platform", "win32"), \
+                    mock.patch.object(os, "get_exec_path", return_value=[f'"{npm}"', str(native)]), \
+                    mock.patch.object(plugin.subprocess, "run") as run:
+                plugin.codex("add", plugin.PLUGIN_ID)
+                run.assert_called_once_with([str(npm / "codex.cmd"), "plugin", "add", plugin.PLUGIN_ID],
+                                            cwd=plugin.MARKET.parent, check=True)
+                self.assertEqual(plugin.find_cli("node"), str(native / "node.exe"))
+                (npm / "codex.exe").touch()
+                self.assertEqual(plugin.find_cli("codex"), str(npm / "codex.exe"))
+
+    def test_windows_refuses_extensionless_and_powershell_launchers(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(plugin.sys, "platform", "win32"), \
+                mock.patch.object(os, "get_exec_path", return_value=[work]), \
+                mock.patch.object(plugin.subprocess, "run") as run:
+            (Path(work) / "codex").touch()
+            (Path(work) / "codex.ps1").touch()
+            with self.assertRaisesRegex(RuntimeError, "Codex CLI"):
+                plugin.codex("add", plugin.PLUGIN_ID)
+            run.assert_not_called()
+            (Path(work) / "codex.bat").touch()
+            run.side_effect = OSError("bad executable")
+            with self.assertRaisesRegex(RuntimeError, r"codex\.bat.*bad executable"):
+                plugin.codex("add", plugin.PLUGIN_ID)
+
+    def test_posix_keeps_extensionless_commands(self):
+        with mock.patch.object(plugin.sys, "platform", "linux"), \
+                mock.patch.object(plugin.shutil, "which", return_value="/usr/bin/codex") as which:
+            self.assertEqual(plugin.find_cli("codex"), "/usr/bin/codex")
+            which.assert_called_once_with("codex")
+
+
 class InstallerTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

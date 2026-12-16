@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -29,7 +28,7 @@ VERSION = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}")
 
 
 def crypto(action: str, pin: Path, other: str, body: bytes = b"") -> str:
-    node = shutil.which("node")
+    node = plugin.find_cli("node")
     if not node:
         raise RuntimeError("Node.js is required for Ed25519 plugin signatures")
     result = subprocess.run([node, str(CRYPTO), action, str(pin), other], input=body,
