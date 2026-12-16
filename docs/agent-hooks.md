@@ -156,7 +156,13 @@ with locally bundled KaTeX assets.
 Both hooks run in the background and send `agent.attention_required`.
 `PreToolUse` forwards question text from `request_user_input` and
 `request_user_input_async`. Free-form assistant messages are outside this hook.
-`PermissionRequest` precedes automatic review. For up to 30 seconds the helper
+`PermissionRequest` precedes automatic review. On Windows the hook reads the
+matching `turn_context` from `transcript_path` (the latest context if no turn ID
+is supplied). It suppresses both the bell and notification for `auto_review`,
+including any later escalation to a human within that request. If the context
+is unavailable, it keeps alerts enabled.
+
+On Linux, for up to 30 seconds the helper
 checks the session via the local Codex control socket using `thread/read`
 without turns. Only `waitingOnApproval` triggers delivery. A missing daemon,
 a thread hosted elsewhere or a prompt appearing after the timeout can result

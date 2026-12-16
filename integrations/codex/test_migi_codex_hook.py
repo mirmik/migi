@@ -25,6 +25,20 @@ class HookTests(unittest.TestCase):
         self.assertIn("/work/migi", attention.body)
         self.assertIsNone(hook.notification_for({"hook_event_name": "SessionStart"}))
 
+    def test_windows_reviewer_changes_within_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "session.jsonl"
+            payload = {"hook_event_name": "PermissionRequest", "transcript_path": str(path)}
+            rows = [{"type": "turn_context", "payload": {"turn_id": turn, "approvals_reviewer": reviewer}}
+                    for turn, reviewer in [("first", "auto_review"), ("second", "user")]]
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            with mock.patch.object(hook.os, "name", "nt"):
+                self.assertIsNone(hook.notification_for(dict(payload, turn_id="first")))
+                self.assertIsNotNone(hook.notification_for(dict(payload, turn_id="second")))
+                self.assertIsNotNone(hook.notification_for(dict(payload, turn_id="unknown")))
+                self.assertIsNotNone(hook.notification_for(payload))
+
+    @unittest.skipIf(os.name == "nt", "Unix control socket")
     def test_skip_resolved_approval(self):
         payload = {"hook_event_name": "PermissionRequest", "session_id": "test"}
         with tempfile.TemporaryDirectory() as directory, \

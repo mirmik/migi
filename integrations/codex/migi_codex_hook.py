@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import mmap
 import os
 import re
 import ssl
@@ -107,11 +108,40 @@ def load_config(path: Path) -> ClientConfig:
     return ClientConfig(endpoint=endpoint, token=token, fingerprint=fingerprint)
 
 
+def windows_auto_review(payload: dict[str, Any]) -> bool:
+    # PermissionRequest fires before review. Look up this turn, since users
+    # can switch reviewers without starting a new session.
+    transcript = payload.get("transcript_path")
+    turn = payload.get("turn_id")
+    if not isinstance(transcript, str) or not transcript:
+        return False
+    try:
+        with open(transcript, "rb") as stream, mmap.mmap(
+            stream.fileno(), 0, access=mmap.ACCESS_READ
+        ) as data:
+            end = len(data)
+            while (pos := data.rfind(b'"turn_context"', 0, end)) >= 0:
+                start = data.rfind(b"\n", 0, pos) + 1
+                end = start
+                data.seek(start)
+                try:
+                    row = json.loads(data.readline())
+                except ValueError:
+                    continue
+                if not isinstance(row, dict) or row.get("type") != "turn_context":
+                    continue
+                context = row.get("payload")
+                if isinstance(context, dict) and (not turn or context.get("turn_id") == turn):
+                    return context.get("approvals_reviewer") == "auto_review"
+    except (OSError, ValueError):
+        pass
+    # Keep manual prompts visible when the transcript is unavailable.
+    return False
+
+
 def waiting_for_approval(payload: dict[str, Any]) -> bool:
-    # Windows Codex has no Unix app-server control socket. Only the request
-    # itself is observable there, before a possible automatic review.
     if os.name == "nt":
-        return True
+        return not windows_auto_review(payload)
     import fcntl
 
     thread = payload.get("session_id")
