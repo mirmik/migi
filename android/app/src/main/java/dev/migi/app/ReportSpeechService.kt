@@ -26,7 +26,8 @@ import androidx.media3.session.SessionToken
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
-internal class SpeechRun(val eventID: Long, val title: String, val generation: Long) {
+internal class SpeechRun(val eventID: Long, val title: String, val generation: Long, val radio: Boolean) {
+    var revision = ""
     val owner = ReportInbox.current
     lateinit var client: ReportClient
     lateinit var paragraphs: List<Int>
@@ -36,6 +37,23 @@ internal class SpeechRun(val eventID: Long, val title: String, val generation: L
     var error: String? = null
     var service: ReportSpeechService? = null
     fun stale() = ReportSpeech.current !== this || owner !== ReportInbox.current
+}
+
+internal data class SpeechBookmark(val index: Int, val revision: String) {
+    val radio get() = revision.isNotEmpty()
+
+    fun resume(currentRevision: String, size: Int) =
+        if (revision == currentRevision && index in 0 until size) index else 0
+
+    companion object {
+        // Version 0.19.0 stored only eventID/part for ordinary playback.
+        fun parse(saved: String?, eventID: Long): SpeechBookmark? {
+            val fields = saved?.split('/') ?: return null
+            if (fields.size !in 2..3 || fields[0] != eventID.toString()) return null
+            val index = fields[1].toIntOrNull()?.takeIf { it > 0 } ?: return null
+            return SpeechBookmark(index, fields.getOrNull(2).orEmpty())
+        }
+    }
 }
 
 internal fun paragraphTarget(paragraphs: List<Int>, index: Int, delta: Int): Int? {
@@ -74,34 +92,48 @@ internal object ReportSpeech {
         changed()
     }
 
-    fun position(context: Context, id: Long): Int {
+    fun bookmark(context: Context, id: Long): SpeechBookmark? {
         val saved = context.getSharedPreferences(MainActivity.PREFERENCES, Context.MODE_PRIVATE)
-            .getString(BOOKMARK, null) ?: return 0
-        return if (saved.startsWith("$id/")) saved.substringAfter('/').toIntOrNull() ?: 0 else 0
+            .getString(BOOKMARK, null)
+        return SpeechBookmark.parse(saved, id)
     }
 
-    fun savePosition(context: Context, id: Long = 0, part: Int = 0) {
-        val preferences = context.getSharedPreferences(MainActivity.PREFERENCES, Context.MODE_PRIVATE)
-        preferences.edit().putString(BOOKMARK, if (part > 0) "$id/$part" else null).apply()
+    fun savePosition(context: Context, run: SpeechRun? = null) {
+        val saved = run?.takeIf { it.index > 0 }?.let { "${it.eventID}/${it.index}/${it.revision}" }
+        context.getSharedPreferences(MainActivity.PREFERENCES, Context.MODE_PRIVATE)
+            .edit().putString(BOOKMARK, saved).apply()
     }
 
-    fun start(context: Context, id: Long, title: String, fromStart: Boolean = false) {
+    fun start(context: Context, id: Long, title: String, radio: Boolean, fromStart: Boolean = false) {
         val app = context.applicationContext
-        val resume = if (fromStart) 0 else position(app, id)
+        val saved = if (fromStart) null else bookmark(app, id)
         stop()
-        val run = SpeechRun(id, title, ++generation)
+        val run = SpeechRun(id, title, ++generation, radio)
         current = run
         changed()
         worker.execute {
             if (run.stale()) return@execute
             val result = runCatching {
                 run.client = ReportClient(app)
-                val raw = run.client.speech(id, -1, null)
-                if (raw.startsWith("MIGI_ERROR:")) throw SpeechException(speechError(raw))
-                val list = JSONObject(raw).getJSONArray("paragraphs")
+                val raw = run.client.speech(id, -1, if (radio) "prepare" else "", SpeechTransfer { run.stale() })
+                if (raw.startsWith("MIGI_ERROR:")) {
+                    val message = when {
+                        !radio -> speechError(raw)
+                        "HTTP 503" in raw -> "Модель занята. Попробуйте позже или нажмите «Слушать»."
+                        "HTTP 413" in raw -> "Для радиоверсии текст слишком длинный. Доступно обычное чтение."
+                        else -> "Не удалось подготовить радиоверсию. Можно послушать оригинал."
+                    }
+                    throw SpeechException(message)
+                }
+                val plan = JSONObject(raw)
+                if (radio) {
+                    run.revision = plan.getString("radio")
+                    require(run.revision.matches(Regex("[a-f0-9]{32}")))
+                }
+                val list = plan.getJSONArray("paragraphs")
                 require(list.length() in 1..1024)
                 run.paragraphs = List(list.length()) { list.getInt(it) }
-                run.index = resume.coerceIn(run.paragraphs.indices)
+                run.index = saved?.resume(run.revision, run.paragraphs.size) ?: 0
             }
             app.mainExecutor.execute connect@{
                 if (run.stale()) return@connect
@@ -188,11 +220,11 @@ class ReportSpeechService : MediaSessionService(), Player.Listener {
                 .setMediaId("${run.generation}/$part")
                 .setUri("migi-speech://${run.generation}/$part")
                 .setMimeType(MimeTypes.AUDIO_MPEG)
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(run.title)
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(if (run.radio) "Радиоверсия · ${run.title}" else run.title)
                     .setArtist("Абзац $paragraph из ${run.paragraphs.last()}").build())
                 .build()
         }
-        ReportSpeech.savePosition(this, run.eventID, run.index)
+        ReportSpeech.savePosition(this, run)
         player.setMediaItems(items, run.index, 0)
         player.prepare()
         player.play()
@@ -219,7 +251,7 @@ class ReportSpeechService : MediaSessionService(), Player.Listener {
         val index = player.currentMediaItemIndex.coerceIn(run.paragraphs.indices)
         if (index != run.index) {
             run.index = index
-            ReportSpeech.savePosition(this, run.eventID, index)
+            ReportSpeech.savePosition(this, run)
         }
         run.playing = player.playWhenReady
         run.buffering = player.playbackState == Player.STATE_BUFFERING

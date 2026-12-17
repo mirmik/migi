@@ -19,12 +19,22 @@ internal class ReportSpeechControls(context: Context, private val eventID: Long)
     private val start = MaterialButton(context).apply {
         isAllCaps = false
         setIconResource(R.drawable.ic_play)
-        setOnClickListener { ReportSpeech.start(context, eventID, title) }
+        setOnClickListener { ReportSpeech.start(context, eventID, title, radio = false) }
+    }
+    private val radio = MaterialButton(context).apply {
+        isAllCaps = false
+        text = "Радиоверсия"
+        backgroundTintList = ColorStateList.valueOf(MigiPalette.surfaceBright)
+        setTextColor(MigiPalette.primary)
+        setOnClickListener { ReportSpeech.start(context, eventID, title, radio = true) }
     }
     private val restart = MaterialButton(context).apply {
         text = "С начала"
         isAllCaps = false
-        setOnClickListener { ReportSpeech.start(context, eventID, title, fromStart = true) }
+        setOnClickListener {
+            val saved = ReportSpeech.bookmark(context, eventID) ?: return@setOnClickListener
+            ReportSpeech.start(context, eventID, title, radio = saved.radio, fromStart = true)
+        }
     }
     private val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
 
@@ -45,8 +55,11 @@ internal class ReportSpeechControls(context: Context, private val eventID: Long)
     init {
         visibility = GONE
         orientation = VERTICAL
-        row.addView(start, 0)
-        row.addView(restart, 1)
+        addView(LinearLayout(context).apply {
+            addView(start, LayoutParams(0, -2, 1f))
+            addView(radio, LayoutParams(0, -2, 1f).apply { marginStart = context.dp(8) })
+        })
+        addView(restart)
         control(R.drawable.ic_stop, "Остановить чтение") { ReportSpeech.stop() }
         addView(row)
         addView(status)
@@ -79,15 +92,14 @@ internal class ReportSpeechControls(context: Context, private val eventID: Long)
     private fun render() {
         val run = ReportSpeech.current?.takeIf { it.eventID == eventID }
         val active = run != null && run.error == null
-        val saved = !active && ReportSpeech.position(context, eventID) > 0
-        restart.visibility = if (saved) VISIBLE else GONE
-        start.text = when {
-            saved -> "Продолжить"
-            run?.error != null -> "Повторить"
-            else -> "Слушать"
-        }
+        val saved = if (active) null else ReportSpeech.bookmark(context, eventID)
+        restart.visibility = if (saved != null) VISIBLE else GONE
+        restart.text = if (saved?.radio == true) "Радиоверсия с начала" else "Оригинал с начала"
+        start.text = if (saved?.radio == false) "Продолжить" else "Слушать"
+        radio.text = if (saved?.radio == true) "Продолжить радио" else "Радиоверсия"
         start.visibility = if (active) GONE else VISIBLE
-        for (i in 2 until row.childCount) row.getChildAt(i).visibility = if (active) VISIBLE else GONE
+        radio.visibility = start.visibility
+        row.visibility = if (active) VISIBLE else GONE
         status.visibility = if (run == null) GONE else VISIBLE
         if (run == null) return
         val ready = run.service != null
@@ -97,11 +109,13 @@ internal class ReportSpeechControls(context: Context, private val eventID: Long)
         for (button in listOf(previous, next, toggle)) button.alpha = if (button.isEnabled) 1f else .35f
         toggle.setImageResource(if (run.playing) R.drawable.ic_pause else R.drawable.ic_play)
         toggle.contentDescription = if (run.playing) "Пауза" else "Продолжить"
-        status.text = run.error ?: if (!ready) "Подготовка чтения…" else {
+        status.text = run.error ?: if (!ready) {
+            if (run.radio) "Готовлю радиоверсию с помощью ИИ…" else "Подготовка чтения…"
+        } else {
             val state = when {
                 !run.playing -> "Пауза"
                 run.buffering -> "Загрузка…"
-                else -> "Чтение"
+                else -> if (run.radio) "Радиоверсия · ИИ" else "Чтение"
             }
             "$state · Абзац ${run.paragraphs[run.index]} из ${run.paragraphs.last()}"
         }

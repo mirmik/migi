@@ -20,6 +20,7 @@ import (
 )
 
 type reportSpeech struct {
+	radio                  *radioEditor
 	client                 *http.Client
 	endpoint, voice, token string
 	slot                   chan struct{}
@@ -85,7 +86,17 @@ func (s *reportSpeech) handler(broker *events.Broker) http.HandlerFunc {
 			http.Error(w, "report too long for speech", 413)
 			return
 		}
-		parts := speechParts(message.Body)
+		var parts []speechPart
+		revision := ""
+		if r.URL.Query().Has("radio") {
+			edition, ok := s.radio.resolve(w, r, id, message.Body)
+			if !ok {
+				return
+			}
+			parts, revision = edition.parts, edition.revision
+		} else {
+			parts = speechParts(message.Body)
+		}
 		if len(parts) == 0 {
 			http.Error(w, "no readable text", 422)
 			return
@@ -94,12 +105,16 @@ func (s *reportSpeech) handler(broker *events.Broker) http.HandlerFunc {
 			http.Error(w, "too many speech parts", 413)
 			return
 		}
-		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.URL.Query().Get("radio") == "prepare" {
 			paragraphs := make([]int, len(parts))
 			for i, p := range parts {
 				paragraphs[i] = p.paragraph
 			}
-			writeJSON(w, 200, map[string]any{"paragraphs": paragraphs})
+			plan := map[string]any{"paragraphs": paragraphs}
+			if revision != "" {
+				plan["radio"] = revision
+			}
+			writeJSON(w, 200, plan)
 			return
 		}
 		part, err := strconv.ParseUint(r.URL.Query().Get("part"), 10, 31)

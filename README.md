@@ -132,7 +132,8 @@ report is opened. Paired devices can read the complete shared report history. Se
 The [automatic report attachments proposal](docs/report-attachments.md)
 describes a possible future workflow for local media links.
 Use **Слушать** to [listen to an archived answer](docs/report-speech.md)
-on Android when the server has local speech synthesis configured.
+on Android when the server has local speech synthesis configured. **Радиоверсия**
+asks a configured language model to adapt the answer for listening.
 
 See [docs/development.md](docs/development.md) for build commands.
 

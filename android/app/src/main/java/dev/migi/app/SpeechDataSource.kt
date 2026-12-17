@@ -54,6 +54,7 @@ internal class SpeechTransfer(private val stale: () -> Boolean) {
 }
 
 internal fun speechError(raw: String): String = when {
+    "HTTP 409" in raw -> "Радиоверсия устарела. Запустите её ещё раз."
     "HTTP 503" in raw -> "Синтезатор занят. Попробуйте чуть позже."
     "HTTP 501" in raw || "HTTP 404" in raw -> "Чтение недоступно на сервере."
     "HTTP 422" in raw -> "В отчёте нет текста для чтения."
@@ -94,7 +95,7 @@ internal class SpeechDataSource : BaseDataSource(true) {
                 }
                 for (attempt in 0..2) {
                     if (pipe.isCancelled()) return@thread
-                    val result = run.client.speech(run.eventID, part, pipe)
+                    val result = run.client.speech(run.eventID, part, run.revision, pipe)
                     if (result.startsWith("MIGI_ERROR:request returned HTTP 503") && attempt < 2) {
                         Thread.sleep(750)
                         continue

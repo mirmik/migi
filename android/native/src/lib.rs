@@ -877,7 +877,13 @@ fn request_with_sink(
     let mut response_body = Vec::new();
     let mut input = [0_u8; 65_535];
     let mut output = [0_u8; MAX_DATAGRAM_SIZE];
-    let deadline = Instant::now() + Duration::from_secs(if audio { 85 } else { 15 });
+    let deadline = Instant::now() + Duration::from_secs(if audio {
+        85
+    } else if path.ends_with("/speech?radio=prepare") {
+        55
+    } else {
+        15
+    });
     let mut streamed = 0usize;
 
     let result = (|| -> Result<String, AnyError> {
@@ -1998,6 +2004,7 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_reportSpeech(
     credential: JString,
     event_id: jlong,
     part: jint,
+    radio: JString,
     callback: JObject,
 ) -> jstring {
     let result = (|| -> Result<String, AnyError> {
@@ -2010,12 +2017,18 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_reportSpeech(
             return Err(invalid("invalid speech request"));
         }
         let path = format!("/v1/reports/{event_id}/speech");
-        if part == -1 {
-            return small_request(&endpoint, &pin, "GET", &path, None, Some(&credential), "200");
-        }
+        let radio: String = env.get_string(&radio)?.into();
+        let (method, target) = match (part, radio.as_str()) {
+            (-1, "") => ("GET", path),
+            (-1, "prepare") => ("POST", format!("{path}?radio=prepare")),
+            (0.., "") => ("POST", format!("{path}?part={part}")),
+            (0.., key) if key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit()) =>
+                ("POST", format!("{path}?part={part}&radio={key}")),
+            _ => return Err(invalid("invalid radio edition")),
+        };
         request_with_sink(
-            &endpoint, &pin, "POST", &format!("{path}?part={part}"),
-            None, Some(&credential), "200", true, &mut |chunk| {
+            &endpoint, &pin, method, &target,
+            None, Some(&credential), "200", part >= 0, &mut |chunk| {
                 if let Some(bytes) = chunk {
                     let array = env.auto_local(env.byte_array_from_slice(bytes)?);
                     return Ok(env.call_method(&callback, "receive", "([B)Z",

@@ -84,8 +84,8 @@ internal class ReportClient(context: Context) {
         return JSONObject(raw)
     }
 
-    fun speech(eventID: Long, part: Int, transfer: SpeechTransfer?): String =
-        NativeQuicClient.reportSpeech(endpoint, pin, credential, eventID, part, transfer)
+    fun speech(eventID: Long, part: Int, radio: String, transfer: SpeechTransfer): String =
+        NativeQuicClient.reportSpeech(endpoint, pin, credential, eventID, part, radio, transfer)
 
     fun list(before: Long): ReportPage {
         val page = request(before = before)

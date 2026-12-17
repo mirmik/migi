@@ -22,7 +22,7 @@ data class AgentEvent(
 )
 
 internal object NativeQuicClient {
-    external fun reportSpeech(endpoint: String, certificatePin: String, credential: String, eventID: Long, part: Int, callback: SpeechTransfer?): String
+    external fun reportSpeech(endpoint: String, certificatePin: String, credential: String, eventID: Long, part: Int, radio: String, callback: SpeechTransfer): String
     external fun reportRequest(endpoint: String, certificatePin: String, credential: String, before: Long, eventID: Long): String
     external fun chatRequest(endpoint: String, certificatePin: String, credential: String, body: String, limit: Int): String
     external fun uploadVoiceFile(endpoint: String, certificatePin: String, credential: String,

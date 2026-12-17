@@ -454,7 +454,12 @@ func newPublicMuxWithAllStores(
 	mux.Handle("POST /v1/ack", authenticateDevice(broker, security, acknowledgeHandler(broker)))
 	mux.Handle("GET /v1/reports", authenticateDevice(broker, security, reportListHandler(broker)))
 	mux.Handle("GET /v1/reports/{eventID}", authenticateDevice(broker, security, reportDetailHandler(broker)))
-	speech := authenticateDevice(broker, security, localReportSpeech().handler(broker))
+	reader := localReportSpeech()
+	if model := os.Getenv("MIGI_RADIO_MODEL"); model != "" && reader != nil && len(voices) > 0 && voices[0] != nil {
+		reader.radio = &radioEditor{voice: voices[0], model: model}
+		slog.Info("report radio enabled", "model", model)
+	}
+	speech := authenticateDevice(broker, security, reader.handler(broker))
 	mux.Handle("GET /v1/reports/{eventID}/speech", speech)
 	mux.Handle("POST /v1/reports/{eventID}/speech", speech)
 	if releases != nil {

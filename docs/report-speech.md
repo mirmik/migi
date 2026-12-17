@@ -78,3 +78,30 @@ For Android acceptance, open a multi-paragraph report, start reading, pause,
 skip, resume, dismiss the sheet, return from the notification, stop and resume
 from the saved part. Check a locked physical phone, Bluetooth disconnection,
 interaction with paused music and intelligibility of Russian technical text.
+
+## Radio edition
+
+**Радиоверсия** requests a Russian listening adaptation of the entire answer.
+The editor is asked to retain qualifications, results and numbers, explain
+tables and code in words and aim for about a minute. This is a generated
+retelling. It can omit details or make mistakes. **Слушать** still uses the
+original reading path without calling a language model.
+
+To enable this option set `MIGI_RADIO_MODEL=gemma4-26b-heretic` alongside
+the speech configuration and the existing `MIGI_VOICE_CONFIG` setting. The
+server uses that profile's HTTPS inference URL, CA and authorization for
+`/v1/chat/completions`. Only an explicit request sends the full archived
+Markdown to the configured model. The voice agent is never invoked. The
+response stays separate from the archive and the event stream.
+
+* `POST /v1/reports/{eventID}/speech?radio=prepare` has an empty body.
+  It returns the usual paragraph array and a `radio` revision string.
+* `POST /v1/reports/{eventID}/speech?part=0&radio={revision}` streams MP3
+  for that exact script. Both endpoints require the paired device credential.
+  A stale revision returns 409. Request a plan again to restart.
+* The server caches the last 64 generated scripts in memory and serializes
+  generation independently from the speech worker. Restarting clears the
+  cache. A bookmark applies only to the same report and script revision.
+* The adaptation limit is 48 KiB of input, 1200 output tokens and 45 seconds.
+  Oversized input returns 413, a busy editor returns 503, and incomplete or
+  empty model output returns 502. These errors leave ordinary reading available.
