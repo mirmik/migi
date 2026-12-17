@@ -131,6 +131,8 @@ report is opened. Paired devices can read the complete shared report history. Se
 [device report API](docs/protocol.md#read-agent-reports-on-a-paired-device).
 The [automatic report attachments proposal](docs/report-attachments.md)
 describes a possible future workflow for local media links.
+Use **Слушать** to [listen to an archived answer](docs/report-speech.md)
+on Android when the server has local speech synthesis configured.
 
 See [docs/development.md](docs/development.md) for build commands.
 

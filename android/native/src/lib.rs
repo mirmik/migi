@@ -829,6 +829,22 @@ fn small_request_cancellable(
     expected_status: &str,
     cancelled: &mut dyn FnMut() -> bool,
 ) -> Result<String, AnyError> {
+    request_with_sink(endpoint, expected_pin, method, path, body, bearer, expected_status,
+                      false, &mut |_| Ok(cancelled()))
+}
+
+// None polls cancellation. A nonempty slice is a piece of a successful audio response.
+fn request_with_sink(
+    endpoint: &str,
+    expected_pin: &[u8; 32],
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    bearer: Option<&str>,
+    expected_status: &str,
+    audio: bool,
+    sink: &mut dyn FnMut(Option<&[u8]>) -> Result<bool, AnyError>,
+) -> Result<String, AnyError> {
     let url = Url::parse(endpoint)?;
     if url.scheme() != "https" {
         return Err(invalid("endpoint must use https"));
@@ -861,11 +877,12 @@ fn small_request_cancellable(
     let mut response_body = Vec::new();
     let mut input = [0_u8; 65_535];
     let mut output = [0_u8; MAX_DATAGRAM_SIZE];
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(if audio { 85 } else { 15 });
+    let mut streamed = 0usize;
 
     let result = (|| -> Result<String, AnyError> {
         loop {
-            if cancelled() {
+            if sink(None)? {
                 return Err(invalid("request cancelled"));
             }
             if Instant::now() >= deadline {
@@ -938,11 +955,23 @@ fn small_request_cancellable(
                                 .find(|header| header.name() == b":status")
                                 .and_then(|header| std::str::from_utf8(header.value()).ok())
                                 .map(str::to_owned);
+                            if audio && response_status.as_deref() == Some(expected_status)
+                                && header_value(&list, b"content-type").as_deref() != Some("audio/mpeg")
+                            {
+                                return Err(invalid("unexpected speech format"));
+                            }
                         }
                         Ok((stream, quiche::h3::Event::Data)) if Some(stream) == request_stream => {
                             while let Ok(read) =
                                 http3.recv_body(&mut connection, stream, &mut input)
                             {
+                                if audio && response_status.as_deref() == Some(expected_status) {
+                                    streamed += read;
+                                    if streamed > 1024 * 1024 || sink(Some(&input[..read]))? {
+                                        return Err(invalid("speech transfer stopped"));
+                                    }
+                                    continue;
+                                }
                                 if response_body.len() + read
                                     > if path.starts_with("/v1/chat")
                                         || path.starts_with("/v1/reports/")
@@ -968,6 +997,9 @@ fn small_request_cancellable(
                                     body.trim()
                                 )
                                 .into());
+                            }
+                            if audio && streamed == 0 {
+                                return Err(invalid("empty speech response"));
                             }
                             return Ok(body);
                         }
@@ -1949,6 +1981,48 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_reportRequest(
             None,
             Some(&credential),
             "200",
+        )
+    })();
+    let response = result.unwrap_or_else(|error| format!("MIGI_ERROR:{error}"));
+    env.new_string(response)
+        .map(JString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_migi_app_NativeQuicClient_reportSpeech(
+    mut env: JNIEnv,
+    _class: JClass,
+    endpoint: JString,
+    certificate_pin: JString,
+    credential: JString,
+    event_id: jlong,
+    part: jint,
+    callback: JObject,
+) -> jstring {
+    let result = (|| -> Result<String, AnyError> {
+        let endpoint: String = env.get_string(&endpoint)?.into();
+        let certificate_pin: String = env.get_string(&certificate_pin)?.into();
+        let credential: String = env.get_string(&credential)?.into();
+        let pin = parse_pin(&certificate_pin)?;
+        validate_token(&credential)?;
+        if event_id <= 0 || !(-1..1024).contains(&part) {
+            return Err(invalid("invalid speech request"));
+        }
+        let path = format!("/v1/reports/{event_id}/speech");
+        if part == -1 {
+            return small_request(&endpoint, &pin, "GET", &path, None, Some(&credential), "200");
+        }
+        request_with_sink(
+            &endpoint, &pin, "POST", &format!("{path}?part={part}"),
+            None, Some(&credential), "200", true, &mut |chunk| {
+                if let Some(bytes) = chunk {
+                    let array = env.auto_local(env.byte_array_from_slice(bytes)?);
+                    return Ok(env.call_method(&callback, "receive", "([B)Z",
+                        &[JValue::Object(array.as_ref())])?.z()?);
+                }
+                Ok(env.call_method(&callback, "isCancelled", "()Z", &[])?.z()?)
+            },
         )
     })();
     let response = result.unwrap_or_else(|error| format!("MIGI_ERROR:{error}"));

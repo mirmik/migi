@@ -47,6 +47,7 @@ internal class CredentialStore(private val context: Context) {
     fun clear() {
         preferences.edit().remove(KEY_IV).remove(KEY_CIPHERTEXT).apply()
         ReportInbox.reset()
+        ReportSpeech.savePosition(context)
     }
 
     private fun getOrCreateKey(): SecretKey {

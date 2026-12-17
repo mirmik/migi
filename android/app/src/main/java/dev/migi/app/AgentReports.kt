@@ -62,6 +62,7 @@ internal class ReportInbox {
         fun reset() {
             val old = current
             current = ReportInbox()
+            ReportSpeech.pairingChanged(old)
             old.listeners.forEach { it() }
         }
     }
@@ -82,6 +83,9 @@ internal class ReportClient(context: Context) {
         check(!raw.startsWith("MIGI_ERROR:"))
         return JSONObject(raw)
     }
+
+    fun speech(eventID: Long, part: Int, transfer: SpeechTransfer?): String =
+        NativeQuicClient.reportSpeech(endpoint, pin, credential, eventID, part, transfer)
 
     fun list(before: Long): ReportPage {
         val page = request(before = before)

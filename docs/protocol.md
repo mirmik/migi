@@ -147,6 +147,10 @@ length plus an ellipsis and carry `"truncated":true`. Otherwise the body is
 complete. The existing `agent.message` event stream keeps its separate limit
 of 2000 code points plus an ellipsis on overflow.
 
+### Read a report aloud
+
+See [report speech](report-speech.md) for the paired-device HTTP/3 plan and streaming audio routes, synthesis limits and server configuration.
+
 ## Stream events
 
 ```http

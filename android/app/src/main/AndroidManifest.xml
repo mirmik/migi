@@ -81,6 +81,15 @@
             android:foregroundServiceType="remoteMessaging|connectedDevice" />
 
         <service
+            android:name=".ReportSpeechService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name=".PlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback">

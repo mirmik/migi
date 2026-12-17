@@ -454,6 +454,9 @@ func newPublicMuxWithAllStores(
 	mux.Handle("POST /v1/ack", authenticateDevice(broker, security, acknowledgeHandler(broker)))
 	mux.Handle("GET /v1/reports", authenticateDevice(broker, security, reportListHandler(broker)))
 	mux.Handle("GET /v1/reports/{eventID}", authenticateDevice(broker, security, reportDetailHandler(broker)))
+	speech := authenticateDevice(broker, security, localReportSpeech().handler(broker))
+	mux.Handle("GET /v1/reports/{eventID}/speech", speech)
+	mux.Handle("POST /v1/reports/{eventID}/speech", speech)
 	if releases != nil {
 		mux.Handle("GET /v1/releases/{artifactID}", authenticateDevice(broker, security, releases.releaseHandler(false)))
 		mux.Handle("GET /v1/releases/{artifactID}/apk", authenticateDevice(broker, security, releases.releaseHandler(true)))

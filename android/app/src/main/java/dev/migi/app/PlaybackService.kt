@@ -198,6 +198,7 @@ class PlaybackService : MediaSessionService() {
         private val startGeneration = AtomicLong()
 
 		fun start(context: Context, eventID: Long, startIndex: Int = 0, onComplete: (Throwable?) -> Unit) {
+            ReportSpeech.stop()
 			val application = context.applicationContext
 			cancelPendingReplacement(application)
             val generation = startGeneration.get()
@@ -246,6 +247,11 @@ class PlaybackService : MediaSessionService() {
 			instance?.replacementGeneration?.incrementAndGet()
 			clearHotSwapState(context.applicationContext)
 		}
+
+        fun pauseForSpeech(context: Context) {
+            cancelPendingReplacement(context)
+            instance?.player?.pause()
+        }
 
 		fun activeQueueSnapshot(): PlaybackQueue? = activeQueue
 

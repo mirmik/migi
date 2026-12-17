@@ -1800,7 +1800,10 @@ class MainActivity : Activity() {
             .putString(KEY_ENDPOINT, value)
             .putString(KEY_CERTIFICATE_PIN, pin)
             .apply()
-        if (changedServer) ReportInbox.reset()
+        if (changedServer) {
+            ReportInbox.reset()
+            ReportSpeech.savePosition(this)
+        }
         startForegroundService(
             Intent(this, ConnectionService::class.java).setAction(ConnectionService.ACTION_RECONFIGURE),
         )
@@ -1858,6 +1861,7 @@ class MainActivity : Activity() {
                         .commit(),
                 ) { "Failed to save paired server" }
                 ReportInbox.reset()
+                ReportSpeech.savePosition(this)
                 ReleaseInstaller(applicationContext).resetForPairing()
                 PlaybackQueueRepository(this).reset()
                 VideoLibrary(this).reset()

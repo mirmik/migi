@@ -5,3 +5,7 @@
     boolean isCancelled();
     boolean onTransfer(long);
 }
+-keep class dev.migi.app.SpeechTransfer {
+    boolean receive(byte[]);
+    boolean isCancelled();
+}

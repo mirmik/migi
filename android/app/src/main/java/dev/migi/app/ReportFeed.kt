@@ -219,6 +219,7 @@ internal class ReportFeed(private val activity: Activity, header: View) {
             visibility = View.GONE
         }
         val body = ReportBody(activity)
+        val speech = ReportSpeechControls(activity, eventID)
         sheet.setOnDismissListener {
             body.cancel()
             if (reader === sheet) reader = null
@@ -246,6 +247,7 @@ internal class ReportFeed(private val activity: Activity, header: View) {
                 addView(close, LinearLayout.LayoutParams(activity.dp(48), activity.dp(48)))
             })
             addView(byline)
+            addView(speech)
             addView(NestedScrollView(activity).apply { addView(body) }, LinearLayout.LayoutParams(-1, -2, 1f).apply {
                 topMargin = activity.dp(10)
             })
@@ -253,6 +255,7 @@ internal class ReportFeed(private val activity: Activity, header: View) {
         })
         fun display(report: AgentReport) {
             heading.text = report.project
+            speech.bind(report.project)
             byline.text = activity.getString(R.string.report_byline, report.agent, date.format(report.createdAt))
             body.show(report.body, markdown.formatReport(report.body), source, worker)
         }
