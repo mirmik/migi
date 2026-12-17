@@ -62,7 +62,21 @@ internal fun Markwon.formatReport(source: String): FormattedReport {
 }
 
 /** Only an opened report typesets math. Keep the underlying TeX for selection and fallback. */
-internal class ReportBody(context: Context) : LinearLayout(context) {
+internal class ReportBody(context: Context, eventID: Long) : LinearLayout(context) {
+    private val paragraphs = ReportParagraphs(eventID)
+    private var subscription: AutoCloseable? = null
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        subscription = ReportSpeech.observe(paragraphs::update)
+    }
+
+    override fun onDetachedFromWindow() {
+        subscription?.close()
+        subscription = null
+        super.onDetachedFromWindow()
+    }
+
     private fun paragraph(value: CharSequence) = TextView(context).apply {
         applyMigiText(16f)
         setTextIsSelectable(true)
@@ -89,6 +103,7 @@ internal class ReportBody(context: Context) : LinearLayout(context) {
 
     fun show(source: String, report: FormattedReport, toggle: TextView, worker: ExecutorService) {
         formatted = report
+        paragraphs.bind(report.text)
         plain.text = source
         rebuild()
         if (report.text.toString() != source || report.math.isNotEmpty() || report.tables.isNotEmpty()) {
@@ -129,13 +144,19 @@ internal class ReportBody(context: Context) : LinearLayout(context) {
     }
 
     private fun rebuild() {
+        paragraphs.resetViews()
+        buildViews()
+        paragraphs.update()
+    }
+
+    private fun buildViews() {
         removeAllViews()
         if (sourceVisible) {
             addView(plain)
             return
         }
         if (images.isEmpty() && formatted.tables.isEmpty()) {
-            addView(paragraph(formatted.text))
+            addView(paragraph(formatted.text).also(paragraphs::watch))
             return
         }
         val text = SpannableStringBuilder(formatted.text)
@@ -158,18 +179,19 @@ internal class ReportBody(context: Context) : LinearLayout(context) {
                     setPadding(0, pad, 0, pad)
                     setImageBitmap(image.bitmap)
                     contentDescription = item.equation.latex
+                    paragraphs.watchEquation(this, text, item.start)
                 })
             }
             blocks.add(Block(item.start, item.end, equation))
         }
         for (table in formatted.tables) {
-            val view = ReportTableView(context, table, text)
+            val view = ReportTableView(context, table, text, paragraphs)
             blocks.add(Block(text.getSpanStart(table), text.getSpanEnd(table), view))
         }
         var from = 0
         fun appendText(until: Int) {
             val part = text.subSequence(from, until).trim('\n')
-            if (part.isNotBlank()) addView(paragraph(part))
+            if (part.isNotBlank()) addView(paragraph(part).also(paragraphs::watch))
         }
         for (block in blocks.sortedBy { it.start }) {
             appendText(block.start)

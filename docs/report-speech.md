@@ -7,6 +7,12 @@ The phone remembers the last interrupted report and part across restarts.
 **Продолжить** starts that part again and **С начала** starts the report over.
 Finishing a report, changing servers or pairing again clears the bookmark.
 
+During ordinary reading, tap a paragraph in the formatted report to seek to
+its first audio part. The current paragraph is highlighted. Seeking while
+paused keeps playback paused. Long presses still select text. Source mode
+and radio editions have no tap targets. If the rendered block count cannot
+be reconciled with the speech plan, use the paragraph buttons.
+
 Closing the report leaves playback running. A separate Media3 session handles
 background playback, headset controls, audio focus and headset disconnect.
 Its notification opens the report. Starting speech pauses the music player

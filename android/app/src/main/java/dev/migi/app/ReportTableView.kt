@@ -15,7 +15,7 @@ import kotlin.math.ceil
 
 /** Size columns once per viewport width, keeping every row on the same grid. */
 @SuppressLint("ViewConstructor") // Created only for a parsed table in ReportBody.
-internal class ReportTableView(context: Context, table: ReportTable, text: Spanned) : HorizontalScrollView(context) {
+internal class ReportTableView(context: Context, table: ReportTable, text: Spanned, paragraphs: ReportParagraphs) : HorizontalScrollView(context) {
     private val grid = LinearLayout(context)
     private val line = context.dp(1)
     private val pad = context.dp(10)
@@ -55,6 +55,7 @@ internal class ReportTableView(context: Context, table: ReportTable, text: Spann
                     }
                     this.text = text.subSequence(from, until)
                 }
+                paragraphs.watch(label)
                 val natural = ceil(Layout.getDesiredWidth(label.text, label.paint)).toInt() + 2 * pad + line
                 // An equation is indivisible. A long description can wrap within its column.
                 val formula = text.getSpans(from, until, ReplacementSpan::class.java).maxOfOrNull {

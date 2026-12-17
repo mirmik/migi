@@ -63,6 +63,7 @@ internal class ReportTablesPlugin : AbstractMarkwonPlugin() {
                 }
                 if (grid) markers.add(row)
             }
+            visitor.setSpans(start, ReportParagraph(true))
             if (grid) {
                 visitor.setSpans(start, ReportTable(markers))
                 cellsLeft.set(visitor.renderProps(), remaining - count)

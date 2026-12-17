@@ -234,6 +234,13 @@ class ReportSpeechService : MediaSessionService(), Player.Listener {
         if (player.playWhenReady) player.pause() else player.play()
     }
 
+    internal fun seekParagraph(number: Int) {
+        val run = active ?: return
+        if (run.radio || run.stale()) return
+        val first = run.paragraphs.indexOf(number)
+        if (first >= 0) player.seekToDefaultPosition(first)
+    }
+
     internal fun jump(delta: Int) {
         val run = active ?: return
         val target = paragraphTarget(run.paragraphs, run.index, delta) ?: return
