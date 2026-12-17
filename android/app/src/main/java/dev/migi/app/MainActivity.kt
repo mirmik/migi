@@ -1802,7 +1802,7 @@ class MainActivity : Activity() {
             .apply()
         if (changedServer) {
             ReportInbox.reset()
-            ReportSpeech.savePosition(this)
+            ReportSpeech.forget(this)
         }
         startForegroundService(
             Intent(this, ConnectionService::class.java).setAction(ConnectionService.ACTION_RECONFIGURE),
@@ -1861,7 +1861,7 @@ class MainActivity : Activity() {
                         .commit(),
                 ) { "Failed to save paired server" }
                 ReportInbox.reset()
-                ReportSpeech.savePosition(this)
+                ReportSpeech.forget(this)
                 ReleaseInstaller(applicationContext).resetForPairing()
                 PlaybackQueueRepository(this).reset()
                 VideoLibrary(this).reset()

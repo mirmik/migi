@@ -2,7 +2,7 @@
 
 Open a report on Android and press **Слушать**. The first part starts while
 the server prepares the rest. The controls pause, resume, stop or move between
-Markdown paragraphs. Long paragraphs are split into shorter audio items.
+Markdown paragraphs. Long paragraphs are synthesized in shorter parts.
 The phone remembers the last interrupted report and part across restarts.
 **Продолжить** starts that part again and **С начала** starts the report over.
 Finishing a report, changing servers or pairing again clears the bookmark.
@@ -13,10 +13,38 @@ paused keeps playback paused. Long presses still select text. Source mode
 and radio editions have no tap targets. If the rendered block count cannot
 be reconciled with the speech plan, use the paragraph buttons.
 
+The scrubber covers the whole recording in both modes. During synthesis
+**≈** indicates an estimated total. Dragging into a missing part requests
+its beginning first. After synthesis the time scale is exact and the
+scrubber can seek inside any paragraph.
+
 Closing the report leaves playback running. A separate Media3 session handles
 background playback, headset controls, audio focus and headset disconnect.
 Its notification opens the report. Starting speech pauses the music player
 and leaves its playlist intact. Receiving an answer never starts playback.
+
+## One recording on Android
+
+The phone feeds Media3 a single MP3 while it downloads the parts. The
+encoder produces MPEG-2 Layer III without ID3 or Xing headers. At 24 kHz
+and 48 kbit/s each 144-byte frame lasts 24 ms. The byte counts of complete
+parts give exact time marks. Each paragraph starts at its first part.
+The decoder reads only contiguous bytes and waits at a growing edge.
+
+A jump across a gap starts a playback window at the requested part. Its
+clock stays stable while earlier gaps are filled. The worker prioritizes
+the selection and the following two parts, then fills gaps. Completed
+parts beyond a gap are kept separately until they can be appended to
+`track.mp3` in order. The index is replaced after the audio is written.
+On restart, unindexed trailing bytes are discarded. Stop cancels further
+work. An interrupted download leaves previously committed parts intact.
+
+The app's private cache separates pairings, report IDs, original readings
+and radio editions. A complete recording plays again without requesting a
+plan, adaptation or synthesis. Partial recordings reuse matching parts after
+checking the plan and radio revision. Eviction keeps up to 32 entries and
+targets 96 MiB, always retaining the active recording. Android can also
+evict cached files. Clearing the pairing or switching servers clears the cache.
 
 ## Server setup on Aurora
 
@@ -49,8 +77,9 @@ There is no arbitrary text input, playback event or change to the event cursor.
   the first paragraph. Paragraph numbers start at 1.
 * `POST /v1/reports/{eventID}/speech?part=0` takes an empty body and returns
   streaming `audio/mpeg` (mono, 24 kHz, 48 kbit/s). Each part is a separate
-  MP3. No byte ranges or persistent audio files are used. A truncated stream
-  fails playback. Retrying synthesizes the interrupted part from its beginning.
+  MP3. The server stores no audio and serves no byte ranges. Seeking uses the
+  local recording. A truncated part can be retried from its beginning until
+  the decoder has consumed bytes from it.
 
 The server extracts prose, headings, link labels and list items with Goldmark.
 Code blocks, tables and recognized math expressions get brief spoken notices.
@@ -58,7 +87,7 @@ Raw URLs, long paths and hashes are filtered heuristically. The original
 report remains unchanged. Each part is at most 180 Unicode characters.
 The initial limits are 128 KiB of Markdown, 1024 parts and 60 seconds of PCM
 per part. The shared synthesis worker accepts one request at a time.
-The phone can fetch one part ahead and briefly retries a busy worker.
+The phone requests parts serially and briefly retries a busy worker.
 
 Errors include 400 for invalid IDs or indices, 404 for missing reports,
 413 for oversized reports, 422 for no readable content, 501 for disabled

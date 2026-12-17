@@ -1,6 +1,5 @@
 package dev.migi.app
 
-import java.io.InterruptedIOException
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -27,28 +26,15 @@ class ReportSpeechTest {
         assertNull(paragraphTarget(map, 5, 1))
     }
 
-    @Test fun bufferedAudioEndsOnlyAfterAllChunks() {
-        val pipe = SpeechTransfer { false }
-        assertFalse(pipe.receive(byteArrayOf(1, 2)))
-        assertFalse(pipe.receive(byteArrayOf(3)))
-        pipe.finish(null)
-        assertArrayEquals(byteArrayOf(1, 2), pipe.take())
-        assertArrayEquals(byteArrayOf(3), pipe.take())
-        assertTrue(pipe.take().isEmpty())
-    }
-
-    @Test fun interruptedStreamIsNotCleanEof() {
-        val pipe = SpeechTransfer { false }
-        pipe.finish(SpeechException("busy"))
-        assertThrows(SpeechException::class.java) { pipe.take() }
-    }
-
-    @Test fun replacementDropsEvenBufferedAudio() {
+    @Test fun cancelledTransferDropsLateChunks() {
         var stale = false
-        val pipe = SpeechTransfer { stale }
-        pipe.receive(byteArrayOf(1))
+        var bytes = 0
+        val pipe = SpeechTransfer({ bytes += it.size; false }) { stale }
+        assertFalse(pipe.receive(byteArrayOf(1, 2)))
         stale = true
-        assertThrows(InterruptedIOException::class.java) { pipe.take() }
-        assertTrue(pipe.receive(byteArrayOf(2)))
+        assertTrue(pipe.receive(byteArrayOf(3)))
+        stale = false
+        assertTrue(pipe.isCancelled())
+        assertEquals(2, bytes)
     }
 }

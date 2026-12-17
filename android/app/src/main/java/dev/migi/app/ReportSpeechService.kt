@@ -23,19 +23,25 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionToken
-import org.json.JSONObject
+import androidx.media3.extractor.DefaultExtractorsFactory
+import java.io.File
 import java.util.concurrent.Executors
 
 internal class SpeechRun(val eventID: Long, val title: String, val generation: Long, val radio: Boolean) {
     var revision = ""
     val owner = ReportInbox.current
     lateinit var client: ReportClient
+    lateinit var track: SpeechTrack
+    var positionMs = 0L
+    var finishing = false
+    var hasPublished = false
     lateinit var paragraphs: List<Int>
     @Volatile var index = 0
     @Volatile var playing = true
     var buffering = true
-    var error: String? = null
+    @Volatile var error: String? = null
     var service: ReportSpeechService? = null
+    fun cancelled() = stale() || error != null
     fun stale() = ReportSpeech.current !== this || owner !== ReportInbox.current
 }
 
@@ -98,6 +104,12 @@ internal object ReportSpeech {
         return SpeechBookmark.parse(saved, id)
     }
 
+    fun forget(context: Context) {
+        savePosition(context)
+        val root = File(context.cacheDir, SpeechCache.DIRECTORY)
+        worker.execute { root.deleteRecursively() }
+    }
+
     fun savePosition(context: Context, run: SpeechRun? = null) {
         val saved = run?.takeIf { it.index > 0 }?.let { "${it.eventID}/${it.index}/${it.revision}" }
         context.getSharedPreferences(MainActivity.PREFERENCES, Context.MODE_PRIVATE)
@@ -115,24 +127,7 @@ internal object ReportSpeech {
             if (run.stale()) return@execute
             val result = runCatching {
                 run.client = ReportClient(app)
-                val raw = run.client.speech(id, -1, if (radio) "prepare" else "", SpeechTransfer { run.stale() })
-                if (raw.startsWith("MIGI_ERROR:")) {
-                    val message = when {
-                        !radio -> speechError(raw)
-                        "HTTP 503" in raw -> "Модель занята. Попробуйте позже или нажмите «Слушать»."
-                        "HTTP 413" in raw -> "Для радиоверсии текст слишком длинный. Доступно обычное чтение."
-                        else -> "Не удалось подготовить радиоверсию. Можно послушать оригинал."
-                    }
-                    throw SpeechException(message)
-                }
-                val plan = JSONObject(raw)
-                if (radio) {
-                    run.revision = plan.getString("radio")
-                    require(run.revision.matches(Regex("[a-f0-9]{32}")))
-                }
-                val list = plan.getJSONArray("paragraphs")
-                require(list.length() in 1..1024)
-                run.paragraphs = List(list.length()) { list.getInt(it) }
+                SpeechCache(app, run).prepare()
                 run.index = saved?.resume(run.revision, run.paragraphs.size) ?: 0
             }
             app.mainExecutor.execute connect@{
@@ -152,6 +147,14 @@ internal object ReportSpeech {
                                 val service = requireNotNull(ReportSpeechService.instance)
                                 PlaybackService.pauseForSpeech(app)
                                 service.begin(run)
+                                worker.execute {
+                                    try {
+                                        run.generate()
+                                        if (!run.cancelled()) SpeechCache(app, run).prune()
+                                    } catch (e: Exception) {
+                                        app.mainExecutor.execute { if (!run.cancelled()) fail(run, e) }
+                                    }
+                                }
                             }
                         } catch (e: Exception) {
                             fail(run, e)
@@ -166,8 +169,13 @@ internal object ReportSpeech {
 
     fun fail(run: SpeechRun, error: Throwable) {
         if (run.stale()) return
-        run.error = generateSequence(error) { it.cause }.filterIsInstance<SpeechException>()
-            .firstOrNull()?.message ?: speechError("")
+        run.error = if (run.finishing) {
+            run.service?.let { savePosition(it) }
+            "Не удалось достроить запись. Готовые абзацы сохранены."
+        } else {
+            generateSequence(error) { it.cause }.filterIsInstance<SpeechException>()
+                .firstOrNull()?.message ?: speechError("")
+        }
         run.service?.clear()
         run.service = null
         changed()
@@ -184,11 +192,22 @@ class ReportSpeechService : MediaSessionService(), Player.Listener {
     private lateinit var player: ExoPlayer
     private lateinit var session: MediaSession
     private var active: SpeechRun? = null
+    private var origin = 0
+    private val handler = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            if (active == null) return
+            refresh()
+            if (active != null) handler.postDelayed(this, 200)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
-        val sources = DefaultMediaSourceFactory(this)
-            .setDataSourceFactory { SpeechDataSource() }
+        val sources = DefaultMediaSourceFactory(
+            { SpeechDataSource() },
+            DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true),
+        )
             .setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy() {
                 // A fresh synthesis is not a byte-range retry of a partial MP3.
                 override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo) = C.TIME_UNSET
@@ -215,19 +234,29 @@ class ReportSpeechService : MediaSessionService(), Player.Listener {
         session.setSessionActivity(PendingIntent.getActivity(this, 42,
             Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_REPORT_ID, run.eventID),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-        val items = run.paragraphs.mapIndexed { part, paragraph ->
-            MediaItem.Builder()
-                .setMediaId("${run.generation}/$part")
-                .setUri("migi-speech://${run.generation}/$part")
-                .setMimeType(MimeTypes.AUDIO_MPEG)
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(if (run.radio) "Радиоверсия · ${run.title}" else run.title)
-                    .setArtist("Абзац $paragraph из ${run.paragraphs.last()}").build())
-                .build()
-        }
+        run.track.prioritize(run.index)
         ReportSpeech.savePosition(this, run)
-        player.setMediaItems(items, run.index, 0)
-        player.prepare()
+        val clock = run.track.timeline
+        val point = SpeechPoint(run.index)
+        openWindow(run, point, clock)
         player.play()
+        handler.post(tick)
+    }
+
+    // One media item. During construction a jump across a hole rebases the
+    // stream at the requested paragraph until the missing durations are known.
+    private fun openWindow(run: SpeechRun, target: SpeechPoint, clock: SpeechTimeline) {
+        origin = if (clock.relative(0, target) != null) 0 else target.part
+        val item = MediaItem.Builder()
+            .setMediaId(run.generation.toString())
+            .setUri("migi-speech://${run.generation}/$origin")
+            .setMimeType(MimeTypes.AUDIO_MPEG)
+            .setMediaMetadata(MediaMetadata.Builder()
+                .setTitle(if (run.radio) "Радиоверсия · ${run.title}" else run.title)
+                .setArtist("Migi").build())
+            .build()
+        player.setMediaItem(item, requireNotNull(clock.relative(origin, target)))
+        player.prepare()
     }
 
     internal fun toggle() {
@@ -238,31 +267,63 @@ class ReportSpeechService : MediaSessionService(), Player.Listener {
         val run = active ?: return
         if (run.radio || run.stale()) return
         val first = run.paragraphs.indexOf(number)
-        if (first >= 0) player.seekToDefaultPosition(first)
+        if (first >= 0) seek(SpeechPoint(first))
     }
 
     internal fun jump(delta: Int) {
         val run = active ?: return
         val target = paragraphTarget(run.paragraphs, run.index, delta) ?: return
-        player.seekToDefaultPosition(target)
+        seek(SpeechPoint(target))
     }
 
-    override fun onEvents(player: Player, events: Player.Events) {
+    internal fun seek(target: SpeechPoint) {
+        val run = active ?: return
+        if (run.stale() || target.part !in run.paragraphs.indices) return
+        val clock = run.track.timeline
+        run.track.prioritize(target.part)
+        val relative = clock.relative(origin, target)
+        val ended = run.finishing
+        run.finishing = false
+        if (relative != null && player.isCurrentMediaItemSeekable) {
+            player.seekTo(relative)
+        } else {
+            openWindow(run, target, clock)
+        }
+        if (ended) player.play()
+        refresh()
+    }
+
+    override fun onEvents(player: Player, events: Player.Events) = refresh()
+
+    private fun refresh() {
         val run = active ?: return
         if (run.stale()) return
+        val clock = run.track.timeline
         if (player.playbackState == Player.STATE_ENDED) {
-            ReportSpeech.savePosition(this)
-            ReportSpeech.stop()
-            return
+            if (clock.complete) {
+                ReportSpeech.savePosition(this)
+                ReportSpeech.stop()
+                return
+            }
+            run.finishing = true
         }
-        val index = player.currentMediaItemIndex.coerceIn(run.paragraphs.indices)
+        run.positionMs = (clock.marks[origin] + player.currentPosition.coerceAtLeast(0))
+            .coerceAtMost(clock.duration)
+        val index = clock.pointAt(run.positionMs).part
+        val playing = player.playWhenReady && !run.finishing
+        val buffering = player.playbackState == Player.STATE_BUFFERING
+        val changed = index != run.index || playing != run.playing || buffering != run.buffering ||
+            run.service != null && !run.hasPublished
         if (index != run.index) {
             run.index = index
             ReportSpeech.savePosition(this, run)
         }
-        run.playing = player.playWhenReady
-        run.buffering = player.playbackState == Player.STATE_BUFFERING
-        ReportSpeech.changed()
+        run.playing = playing
+        run.buffering = buffering
+        if (changed) {
+            run.hasPublished = true
+            ReportSpeech.changed()
+        }
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -271,12 +332,14 @@ class ReportSpeechService : MediaSessionService(), Player.Listener {
 
     internal fun clear() {
         active = null
+        handler.removeCallbacks(tick)
         player.stop()
         player.clearMediaItems()
         stopSelf()
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(tick)
         if (instance === this) instance = null
         active?.let {
             it.service = null

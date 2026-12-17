@@ -7,50 +7,19 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSpec
 import java.io.IOException
 import java.io.InterruptedIOException
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 
-// Native callbacks run on a producer thread. Media3 may interrupt its loader at any time.
-internal class SpeechTransfer(private val stale: () -> Boolean) {
-    private val chunks = ArrayBlockingQueue<ByteArray>(32)
-    @Volatile private var closed = false
-    @Volatile private var failure: IOException? = null
-
-    fun isCancelled() = closed || stale()
-
-    // Returning true tells the QUIC loop to close its connection.
-    fun receive(bytes: ByteArray): Boolean {
-        try {
-            while (!isCancelled()) {
-                if (chunks.offer(bytes, 100, TimeUnit.MILLISECONDS)) return false
-            }
-        } catch (_: InterruptedException) {
-            closed = true
-        }
-        return true
+// JNI invokes these on the single synthesis worker, independent of player seeks.
+internal class SpeechTransfer(
+    private val sink: (ByteArray) -> Boolean = { false },
+    private val stale: () -> Boolean,
+) {
+    // A rapid jump away and back cannot revive a transfer already aborted by JNI.
+    private var stopped = false
+    fun isCancelled(): Boolean {
+        if (!stopped) stopped = stale()
+        return stopped
     }
-
-    fun finish(error: IOException?) {
-        failure = error
-        receive(ByteArray(0))
-    }
-
-    fun take(): ByteArray {
-        try {
-            while (!isCancelled()) {
-                val data = chunks.poll(100, TimeUnit.MILLISECONDS) ?: continue
-                if (data.isEmpty()) failure?.let { throw it }
-                return data
-            }
-        } catch (_: InterruptedException) {
-            // Media3 cancels a load by interrupting read().
-        }
-        close()
-        throw InterruptedIOException()
-    }
-
-    fun close() { closed = true }
+    fun receive(bytes: ByteArray) = isCancelled() || sink(bytes)
 }
 
 internal fun speechError(raw: String): String = when {
@@ -64,13 +33,36 @@ internal fun speechError(raw: String): String = when {
 
 internal class SpeechException(message: String) : IOException(message)
 
+internal fun SpeechRun.generate() {
+    while (!cancelled() && !track.timeline.complete) {
+        val part = track.begin(index)
+        if (part < 0) return
+        val transfer = SpeechTransfer(track::append) { cancelled() || track.superseded(part) }
+        for (attempt in 0..4) {
+            if (transfer.isCancelled()) break
+            val result = client.speech(eventID, part, revision, transfer)
+            if (result.startsWith("MIGI_ERROR:")) {
+                if (transfer.isCancelled()) break
+                val busy = result.startsWith("MIGI_ERROR:request returned HTTP 503")
+                val transient = "HTTP 502" in result || "request returned HTTP" !in result
+                if ((busy && attempt < 4 || transient && attempt == 0) && track.retryUnplayed()) {
+                    Thread.sleep(250L * (attempt + 1))
+                    continue
+                }
+                throw SpeechException(speechError(result))
+            }
+            track.commit()
+            break
+        }
+    }
+}
+
 @UnstableApi
-internal class SpeechDataSource : BaseDataSource(true) {
+internal class SpeechDataSource : BaseDataSource(false) {
     private var uri: Uri? = null
-    private var transfer: SpeechTransfer? = null
-    private var pending = ByteArray(0)
-    private var offset = 0
-    private var eof = false
+    private var source: SpeechRun? = null
+    private var origin = 0
+    private var position = 0L
 
     override fun getUri() = uri
 
@@ -78,61 +70,31 @@ internal class SpeechDataSource : BaseDataSource(true) {
         transferInitializing(dataSpec)
         val address = dataSpec.uri
         val run = ReportSpeech.current ?: throw InterruptedIOException()
-        val part = address.lastPathSegment?.toIntOrNull() ?: throw IOException("Missing speech part")
+        origin = address.lastPathSegment?.toIntOrNull() ?: throw IOException("Missing speech origin")
         if (address.scheme != "migi-speech" || address.authority != run.generation.toString() ||
-            part !in run.paragraphs.indices || dataSpec.position != 0L) throw IOException("Invalid speech source")
+            origin !in run.paragraphs.indices) throw IOException("Invalid speech source")
+        position = dataSpec.position
         uri = address
-        eof = false
-        pending = ByteArray(0)
-        offset = 0
-        val pipe = SpeechTransfer { run.stale() }
-        transfer = pipe
-        thread(name = "report-speech", isDaemon = true) {
-            try {
-                // Keep at most one future part in flight. Pausing stops further synthesis.
-                while (!pipe.isCancelled() && (part > run.index + 1 || (!run.playing && part > run.index))) {
-                    Thread.sleep(80)
-                }
-                for (attempt in 0..2) {
-                    if (pipe.isCancelled()) return@thread
-                    val result = run.client.speech(run.eventID, part, run.revision, pipe)
-                    if (result.startsWith("MIGI_ERROR:request returned HTTP 503") && attempt < 2) {
-                        Thread.sleep(750)
-                        continue
-                    }
-                    if (result.startsWith("MIGI_ERROR:")) throw SpeechException(speechError(result))
-                    pipe.finish(null)
-                    return@thread
-                }
-            } catch (e: Exception) {
-                pipe.finish(e as? IOException ?: IOException(e))
-            }
-        }
+        source = run
         transferStarted(dataSpec)
-        return C.LENGTH_UNSET.toLong()
+        val clock = run.track.timeline
+        return if (clock.complete) {
+            ((clock.duration - clock.marks[origin]) * MP3_BYTES_PER_MS - position).coerceAtLeast(0)
+        } else C.LENGTH_UNSET.toLong()
     }
 
-    override fun read(buffer: ByteArray, position: Int, length: Int): Int {
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
-        if (eof) return C.RESULT_END_OF_INPUT
-        if (offset == pending.size) {
-            pending = transfer?.take() ?: throw InterruptedIOException()
-            offset = 0
-            if (pending.isEmpty()) {
-                eof = true
-                return C.RESULT_END_OF_INPUT
-            }
-        }
-        val count = minOf(length, pending.size - offset)
-        pending.copyInto(buffer, position, offset, offset + count)
-        offset += count
+        val run = source ?: throw InterruptedIOException()
+        val count = run.track.read(origin, position, buffer, offset, length, run::cancelled)
+        if (count < 0) return C.RESULT_END_OF_INPUT
+        position += count
         bytesTransferred(count)
         return count
     }
 
     override fun close() {
-        transfer?.close()
-        transfer = null
+        source = null
         if (uri != null) {
             uri = null
             transferEnded()

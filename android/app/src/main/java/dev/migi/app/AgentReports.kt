@@ -84,6 +84,13 @@ internal class ReportClient(context: Context) {
         return JSONObject(raw)
     }
 
+    // Private cache namespace changes on every pairing, even on the same host.
+    fun speechNamespace(): String {
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+        return hash.digest("$endpoint/$pin/$credential".toByteArray()).take(16)
+            .joinToString("") { "%02x".format(it) }
+    }
+
     fun speech(eventID: Long, part: Int, radio: String, transfer: SpeechTransfer): String =
         NativeQuicClient.reportSpeech(endpoint, pin, credential, eventID, part, radio, transfer)
 

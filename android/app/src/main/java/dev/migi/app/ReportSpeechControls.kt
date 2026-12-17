@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.SeekBar
 import com.google.android.material.button.MaterialButton
 
 internal class ReportSpeechControls(context: Context, private val eventID: Long) : LinearLayout(context) {
@@ -16,6 +17,60 @@ internal class ReportSpeechControls(context: Context, private val eventID: Long)
         textSize = 13f
         setTextColor(MigiPalette.muted)
     }
+    private val times = TextView(context).apply {
+        textSize = 13f
+        setTextColor(MigiPalette.muted)
+        gravity = Gravity.END
+    }
+    private var drag: SpeechTimeline? = null
+    private val scrubber = SeekBar(context).apply {
+        contentDescription = "Позиция чтения"
+        progressTintList = ColorStateList.valueOf(MigiPalette.primary)
+        thumbTintList = ColorStateList.valueOf(MigiPalette.primary)
+        secondaryProgressTintList = ColorStateList.valueOf(MigiPalette.surfaceBright)
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onStartTrackingTouch(bar: SeekBar) {
+                drag = currentClock()
+            }
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val clock = drag ?: currentClock() ?: return
+                showTime(value.toLong(), clock)
+                if (drag == null) service()?.seek(clock.pointAt(value.toLong()))
+            }
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                val clock = drag ?: return
+                drag = null
+                service()?.seek(clock.pointAt(bar.progress.toLong()))
+            }
+        })
+    }
+
+    private fun currentClock(): SpeechTimeline? = ReportSpeech.current?.takeIf {
+        it.eventID == eventID && it.service != null
+    }?.track?.timeline
+
+    private fun showTime(ms: Long, clock: SpeechTimeline) {
+        fun stamp(value: Long) = "${value / 60000}:${(value / 1000 % 60).toString().padStart(2, '0')}"
+        val prefix = if (clock.complete) "" else "≈"
+        times.text = "${stamp(ms)} / $prefix${stamp(clock.duration)}"
+    }
+
+    private val progressTick = object : Runnable {
+        override fun run() {
+            val clock = currentClock() ?: return
+            val run = ReportSpeech.current ?: return
+            if (drag == null) {
+                scrubber.max = clock.duration.toInt()
+                scrubber.progress = run.positionMs.toInt()
+                val gap = clock.sizes.indexOf(0)
+                scrubber.secondaryProgress = if (gap < 0) scrubber.max else clock.marks[gap].toInt()
+                showTime(run.positionMs, clock)
+            }
+            postDelayed(this, 250)
+        }
+    }
+
     private val start = MaterialButton(context).apply {
         isAllCaps = false
         setIconResource(R.drawable.ic_play)
@@ -61,7 +116,9 @@ internal class ReportSpeechControls(context: Context, private val eventID: Long)
         })
         addView(restart)
         control(R.drawable.ic_stop, "Остановить чтение") { ReportSpeech.stop() }
+        row.addView(times, LayoutParams(0, -2, 1f))
         addView(row)
+        addView(scrubber, LayoutParams(-1, context.dp(40)))
         addView(status)
     }
 
@@ -86,6 +143,8 @@ internal class ReportSpeechControls(context: Context, private val eventID: Long)
     override fun onDetachedFromWindow() {
         subscription?.close()
         subscription = null
+        removeCallbacks(progressTick)
+        drag = null
         super.onDetachedFromWindow()
     }
 
@@ -101,11 +160,15 @@ internal class ReportSpeechControls(context: Context, private val eventID: Long)
         radio.visibility = start.visibility
         row.visibility = if (active) VISIBLE else GONE
         status.visibility = if (run == null) GONE else VISIBLE
+        val ready = run?.service != null
+        scrubber.visibility = if (ready) VISIBLE else GONE
+        times.visibility = scrubber.visibility
+        removeCallbacks(progressTick)
+        if (ready) post(progressTick) else drag = null
         if (run == null) return
-        val ready = run.service != null
         previous.isEnabled = ready && paragraphTarget(run.paragraphs, run.index, -1) != null
         next.isEnabled = ready && paragraphTarget(run.paragraphs, run.index, 1) != null
-        toggle.isEnabled = ready
+        toggle.isEnabled = ready && !run.finishing
         for (button in listOf(previous, next, toggle)) button.alpha = if (button.isEnabled) 1f else .35f
         toggle.setImageResource(if (run.playing) R.drawable.ic_pause else R.drawable.ic_play)
         toggle.contentDescription = if (run.playing) "Пауза" else "Продолжить"
@@ -113,6 +176,7 @@ internal class ReportSpeechControls(context: Context, private val eventID: Long)
             if (run.radio) "Готовлю радиоверсию с помощью ИИ…" else "Подготовка чтения…"
         } else {
             val state = when {
+                run.finishing -> "Достраиваю запись…"
                 !run.playing -> "Пауза"
                 run.buffering -> "Загрузка…"
                 else -> if (run.radio) "Радиоверсия · ИИ" else "Чтение"
