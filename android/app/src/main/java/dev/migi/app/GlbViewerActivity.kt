@@ -141,6 +141,7 @@ class GlbViewerActivity : Activity() {
         require(asset.renderableEntities.isNotEmpty() && extent in 1e-20f..1e20f &&
             bounds.center.all(Float::isFinite)) { "GLB has no usable geometry" }
         modelViewer.transformToUnitCube()
+        modelViewer.cameraNear = 0.001f
         modelViewer.camera.setExposure(12f, 1f / 125f, 100f)
         modelViewer.renderer.clearOptions = Renderer.ClearOptions().apply {
             clear = true
@@ -255,8 +256,7 @@ private class GlbCameraGestures(
             camera.grabEnd()
         }
         if (previous.span > 0f && current.span > 0f) {
-            // Camera distance is inverse to zoom. Keep the eye outside the normalized model.
-            val newDistance = (distance * (previous.span / current.span)).coerceIn(1.85f, 24f)
+            val newDistance = (distance * (previous.span / current.span)).coerceAtMost(24f)
             camera.scroll(current.x, current.y, newDistance - distance)
             distance = newDistance
         }
