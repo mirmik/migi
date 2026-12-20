@@ -1,0 +1,12 @@
+[Unit]
+Description=Migi local file thumbnail requests
+
+[Socket]
+ListenStream=%S/migi/migi-files/.thumbnail.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+Backlog=4
+
+[Install]
+WantedBy=sockets.target

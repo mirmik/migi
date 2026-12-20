@@ -22,14 +22,15 @@ const Edge = 320
 const MaxBytes = 256 << 10
 const maxPixels = 16_000_000
 const maxCacheBytes = 8 << 20
-const maxCacheEntries = 128
+const maxCacheEntries = 512
 
-var ErrUnsupported = errors.New("thumbnail unavailable for this image")
+var ErrUnsupported = errors.New("thumbnail unavailable for this file")
 
 // Cache is shared by web and phone routes. Only one original is decoded at a
 // time; cached JPEGs and decoded source dimensions both have fixed bounds.
 type Cache struct {
 	once    sync.Once
+	mu      sync.Mutex
 	gate    chan struct{}
 	entries map[string][]byte
 	order   []string
@@ -37,10 +38,18 @@ type Cache struct {
 }
 
 func (c *Cache) Get(ctx context.Context, key string, open func() (io.ReadCloser, error)) ([]byte, error) {
+	return c.cached(ctx, key, func() ([]byte, error) { return render(open) })
+}
+
+func (c *Cache) cached(ctx context.Context, key string, generate func() ([]byte, error)) ([]byte, error) {
 	c.once.Do(func() {
 		c.gate = make(chan struct{}, 1)
 		c.entries = make(map[string][]byte)
 	})
+	// A cached image must not wait behind a slow model render.
+	if body := c.lookup(key); body != nil {
+		return body, nil
+	}
 	select {
 	case c.gate <- struct{}{}:
 	case <-ctx.Done():
@@ -50,22 +59,18 @@ func (c *Cache) Get(ctx context.Context, key string, open func() (io.ReadCloser,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if body, ok := c.entries[key]; ok {
-		for i, existing := range c.order {
-			if existing == key {
-				c.order = append(append(c.order[:i:i], c.order[i+1:]...), key)
-				break
-			}
-		}
+	if body := c.lookup(key); body != nil {
 		return body, nil
 	}
-	body, err := render(open)
+	body, err := generate()
 	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for len(c.order) >= maxCacheEntries || c.bytes+len(body) > maxCacheBytes {
 		old := c.order[0]
 		c.order = c.order[1:]
@@ -76,6 +81,22 @@ func (c *Cache) Get(ctx context.Context, key string, open func() (io.ReadCloser,
 	c.order = append(c.order, key)
 	c.bytes += len(body)
 	return body, nil
+}
+
+func (c *Cache) lookup(key string) []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	body := c.entries[key]
+	if body != nil {
+		for i, existing := range c.order {
+			if existing == key {
+				copy(c.order[i:], c.order[i+1:])
+				c.order[len(c.order)-1] = key
+				break
+			}
+		}
+	}
+	return body
 }
 
 func render(open func() (io.ReadCloser, error)) ([]byte, error) {

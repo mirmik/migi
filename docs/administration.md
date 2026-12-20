@@ -39,9 +39,23 @@ stored MIME type, exact length and SHA-256 header. Access inherits the panel's
 configured administration-listener security boundary.
 
 In the web inbox, clicking a JPEG, PNG, GIF, WebP, BMP or AVIF thumbnail opens
-an image over the file list. Click the image to toggle fit/actual size; close with
-**Close**, Escape or the backdrop. The original **Download** action remains
-available. SVG and other active documents are not served by the preview route.
+an image over the file list. Click the image to toggle fit and actual size.
+Use **View** beside **Download** for these additional formats.
+
+- MP4 opens in the browser's video player with byte-range seeking. Playback
+  depends on browser codec support. The inbox does no transcoding.
+- A self-contained GLB 2.0 model opens in a WebGL 2 viewer. Drag to rotate,
+  scroll or pinch to zoom, and right-drag or use two fingers to pan. Models
+  with external buffers or textures are rejected. The browser loads Three.js
+  from Migi only when a model is opened.
+- HTML and HTM documents open in a sandboxed frame with an opaque origin.
+  Inline JavaScript, styles and embedded images work. External resources,
+  network fetches, forms and access to the administration page are blocked.
+
+GLB and HTML previews are limited to 100 MiB. **Download** remains available
+for all files. Dismiss the viewer with **Close**, Escape or the backdrop.
+SVG originals remain download-only. Their thumbnails are raster images.
+
 On Android, **View** downloads and verifies the image before opening it inside
 Migi; pinch or double tap to zoom and drag to move. Large images are decoded
 at a bounded resolution. Android verifies the advertised size and SHA-256 when
@@ -54,16 +68,34 @@ kept together. **Details** reveals the MIME type, source, upload time and
 expiry without adding wide columns. On narrow screens, the action buttons
 sit below the name.
 
-The file lists show clickable, lazily loaded thumbnails. The server generates
-JPEGs up to 320 pixels across for JPEG/PNG/GIF/WebP/BMP sources up to 16 million
-pixels; GIF thumbnails use the first frame. Unsupported or damaged sources
-keep a clickable placeholder (or **View** on Android). The server keeps at
-most 128 thumbnails / 8 MiB in memory and decodes one original at a time.
-Android downloads at most two visible thumbnails at once, verifies their
-digest over pinned QUIC and keeps a bounded memory and disk cache. Opening
-the viewer still downloads the original image.
+The web list loads JPEG thumbnails up to 320 pixels across as rows approach
+the viewport. Click a thumbnail to open the full viewer when available or
+enlarge just the thumbnail. Files that cannot be rendered keep a placeholder.
+The server handles JPEG, PNG, GIF, WebP and BMP sources up to 16 million
+pixels directly, using the first frame of a GIF.
 
-Optional Chromium acceptance (requires Playwright and its Chromium browser):
+The optional [thumbnail renderer](deployment.md#file-thumbnails) adds the
+following previews to the web list.
+
+- Videos show a frame from the beginning. Audio shows a waveform for up
+  to the first minute.
+- HTML shows the top of the document with scripts and external resources
+  blocked. PDF shows the first page. Text and source files show an excerpt.
+- GLB, STEP, IGES and STL show a rendered model. Blender files use their
+  embedded cover. SVG, AVIF, TIFF, ICO, PSD, TGA and EXR are rasterized.
+- Office and OpenDocument files use an embedded cover or text when available.
+  Archives show a short list of entries without extracting files to disk.
+
+The server checks expiry before looking up each thumbnail. The image decoder
+and optional renderer have separate queues and memory caches, each limited
+to 512 entries and 8 MiB. Android currently requests image thumbnails only,
+downloads at most two at a time and verifies the digest over pinned QUIC.
+
+The server embeds the Three.js bundle and MIT license. To regenerate them
+with npm, run `scripts/build-three-viewer.sh` from the repository root.
+
+Optional Chromium acceptance requires Playwright, its Chromium browser and
+FFmpeg with libvpx-vp9. Run
 `MIGI_BROWSER_PYTHON=/path/to/python go test ./internal/admin -run TestBrowserImagePreviewSmoke -v`
 from `server/`. The test uses an isolated file exchange fixture.
 

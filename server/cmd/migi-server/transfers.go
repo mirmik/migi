@@ -47,15 +47,16 @@ type transfer struct {
 }
 
 type transferStore struct {
-	thumbnails   filepreview.Cache
-	mu           sync.Mutex
-	broker       *events.Broker
-	root         string
-	staging      string
-	maxBytes     int64
-	totalBytes   int64
-	pendingBytes int64
-	ttl          time.Duration
+	thumbnails         filepreview.Cache
+	extendedThumbnails filepreview.Cache
+	mu                 sync.Mutex
+	broker             *events.Broker
+	root               string
+	staging            string
+	maxBytes           int64
+	totalBytes         int64
+	pendingBytes       int64
+	ttl                time.Duration
 }
 
 func newTransferStore(
@@ -192,6 +193,16 @@ func (s *transferStore) SharedFileThumbnail(ctx context.Context, id string) ([]b
 		return nil, err
 	}
 	// Metadata/expiry is checked before every cache hit as well as every miss.
+	// Keep slower conversions out of the image decoder queue.
+	if kind := filepreview.Kind(file.Name, file.MIME); kind != "" {
+		ctx, cancel := context.WithDeadline(ctx, file.ExpiresAt)
+		defer cancel()
+		body, err := s.extendedThumbnails.Extended(ctx, s.root, file.ID, file.SHA256, kind)
+		if !file.ExpiresAt.After(time.Now()) {
+			return nil, admin.ErrFileNotFound
+		}
+		return body, err
+	}
 	return s.thumbnails.Get(ctx, file.ID+":"+file.SHA256, func() (io.ReadCloser, error) {
 		return os.Open(s.blobPath(file.ID))
 	})
@@ -398,7 +409,7 @@ func (s *transferStore) ShareFile(
 func (s *transferStore) OpenSharedFile(
 	ctx context.Context,
 	id string,
-) (admin.SharedFile, io.ReadCloser, error) {
+) (admin.SharedFile, io.ReadSeekCloser, error) {
 	select {
 	case <-ctx.Done():
 		return admin.SharedFile{}, nil, context.Cause(ctx)

@@ -48,6 +48,33 @@ Startup fails if either verifier is missing or unusable. `apksigner` and
 `aapt2` are read through the otherwise read-only home tree, while only the Migi
 state directory remains writable.
 
+### File thumbnails
+
+For a Linux user service with the default file store, run
+`scripts/install-migi-thumbnailer` from the checkout as the Migi user.
+It installs a private Python environment with uv, downloads the Playwright
+Chromium headless shell and enables `migi-thumbnailer.socket`. Install
+FFmpeg, Poppler's `pdftoppm`, 7-Zip and DejaVu Sans for media, PDF, archives
+and text. Blender covers require `blender-thumbnailer` on the service PATH.
+On Aurora, the user drop-in `migi-thumbnailer.service.d/blender.conf` exposes
+the Blender 5.2.5 installation. Update it if Blender moves. Rerun the
+installer after changing the helper, GLB viewer or bundled Three.js.
+
+The private socket lives at `%S/migi/migi-files/.thumbnail.sock`. A request
+contains a validated storage ID and a renderer name. The helper opens the
+corresponding blob, returns one JPEG and exits after 45 seconds of inactivity.
+It processes one file at a time, requires the systemd Unix-only socket filter
+and has a separate 2 GiB memory ceiling and a 23-second deadline per job.
+The browser receives local resources only. HTML is rendered in a sandbox
+without scripts. The original server still serves images and downloads when
+the helper is absent or fails.
+
+Check `systemctl --user status migi-thumbnailer.socket` and
+`journalctl --user -u migi-thumbnailer.service`. To test the renderer, run
+`~/.local/libexec/migi/thumbnailer/venv/bin/python server/thumbnailer/test_thumbnailer.py`
+from the checkout. Disable with
+`systemctl --user disable --now migi-thumbnailer.socket`.
+
 ### Shared-file retention on Aurora, 2026-11-15
 
 The user service now defaults to 30 days (720 hours) for new shared files.

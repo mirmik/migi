@@ -64,7 +64,7 @@ type SharedFile struct {
 type FileExchange interface {
 	ListSharedFiles(context.Context) ([]SharedFile, error)
 	ShareFile(context.Context, string, string, string, io.Reader, int64) (SharedFile, error)
-	OpenSharedFile(context.Context, string) (SharedFile, io.ReadCloser, error)
+	OpenSharedFile(context.Context, string) (SharedFile, io.ReadSeekCloser, error)
 	SharedFileThumbnail(context.Context, string) ([]byte, error)
 	MaxSharedFileBytes() int64
 	SharedFileTTL() time.Duration
@@ -178,7 +178,8 @@ func New(config Config) (*Handler, error) {
 		"formatDuration": formatDuration,
 		"formatBytes":    formatBytes,
 		"messagePreview": messagePreview,
-		"imageMIME":      sharedImageMIME,
+		"filePreview":    sharedFilePreview,
+		"thumbnailKind":  filepreview.Kind,
 	}).ParseFS(content, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse admin templates: %w", err)
@@ -238,7 +239,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /admin/files", h.uploadFile)
 	mux.HandleFunc("POST /admin/files/retention", h.setFileRetention)
 	mux.HandleFunc("GET /admin/files/{fileID}/content", h.downloadFile)
-	mux.HandleFunc("GET /admin/files/{fileID}/preview", h.previewImage)
+	mux.HandleFunc("GET /admin/files/{fileID}/preview", h.previewFile)
 	mux.HandleFunc("GET /admin/files/{fileID}/thumbnail", h.fileThumbnail)
 	mux.Handle("GET /admin/assets/", http.StripPrefix("/admin/assets/", h.assets))
 	return h.securityHeaders(mux)
@@ -403,7 +404,7 @@ func (h *Handler) downloadFile(w http.ResponseWriter, r *http.Request) {
 	h.serveSharedFile(w, r, false)
 }
 
-func (h *Handler) previewImage(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) previewFile(w http.ResponseWriter, r *http.Request) {
 	h.serveSharedFile(w, r, true)
 }
 
@@ -448,20 +449,30 @@ func (h *Handler) serveSharedFile(w http.ResponseWriter, r *http.Request, previe
 	defer content.Close()
 	contentType, disposition := file.MIME, "attachment"
 	if preview {
-		contentType = sharedImageMIME(file)
+		format := sharedFilePreview(file)
+		contentType = format.MIME
 		if contentType == "" {
-			http.Error(w, "image preview is not supported for this file", http.StatusUnsupportedMediaType)
+			http.Error(w, "preview is not supported for this file", http.StatusUnsupportedMediaType)
 			return
 		}
 		disposition = "inline"
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		if format.Kind == "HTML" {
+			// Keep the document in an opaque origin even when opened directly.
+			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+			w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+		}
 	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Length", fmt.Sprint(file.Size))
 	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{
 		"filename": file.Name,
 	}))
 	w.Header().Set("X-Content-SHA256", file.SHA256)
+	if preview && contentType == "video/mp4" {
+		http.ServeContent(w, r, file.Name, file.CreatedAt, content)
+		return
+	}
+	w.Header().Set("Content-Length", fmt.Sprint(file.Size))
 	if _, err := io.Copy(w, content); err != nil {
 		slog.Warn("admin file download failed", "file_id", file.ID, "error", err)
 	}
@@ -480,6 +491,8 @@ func (h *Handler) agents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) files(w http.ResponseWriter, r *http.Request) {
+	// Only the file viewer embeds sandboxed documents and decodes GLB textures.
+	w.Header().Set("Content-Security-Policy", adminPageCSP+"; frame-src 'self'; connect-src 'self' blob: data:; img-src 'self' data: blob:")
 	h.renderPage(w, r, "files.html", nil, nil, nil, r.URL.Query().Get("notice"), http.StatusOK)
 }
 
@@ -851,10 +864,12 @@ func (h *Handler) validCSRF(provided string) bool {
 		subtle.ConstantTimeCompare([]byte(provided), []byte(h.csrfToken)) == 1
 }
 
+const adminPageCSP = "default-src 'none'; style-src 'self'; script-src 'self'; media-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+
 func (h *Handler) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; media-src 'self'; font-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		w.Header().Set("Content-Security-Policy", adminPageCSP+"; connect-src 'self'; img-src 'self' data:")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")

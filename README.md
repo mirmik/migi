@@ -45,7 +45,8 @@ see [docs/administration.md](docs/administration.md).
 Paired phones and local agents also share a bounded temporary file inbox.
 Android can upload through the system share sheet and save verified downloads;
 agents use the loopback-only `migi-file` command, and the administration panel
-can upload, list, and download the same objects. File bodies stay outside the
+can upload, list, and download the same objects. The panel also previews images,
+MP4 videos, GLB models and HTML documents. File bodies stay outside the
 event journal, while `file.available` events announce committed objects.
 For Codex on Linux and Windows, install the [Migi plugin](integrations/codex/plugin/README.md)
 with `./scripts/migi install` or `python scripts/migi install`. It includes the

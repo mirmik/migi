@@ -20,8 +20,15 @@
       <ul class="file-list" aria-label="Shared files">
         {{range .Files}}
         <li class="file-row">
-          {{if imageMIME .}}
-          <a class="image-preview-link file-thumbnail" href="../files/{{.ID}}/preview" data-name="{{.Name}}" data-download="../files/{{.ID}}/content" aria-label="View {{.Name}}"><span aria-hidden="true">Image</span><img src="../files/{{.ID}}/thumbnail" loading="lazy" decoding="async" width="80" height="80" alt=""></a>
+          {{$preview := filePreview .}}
+          {{if eq $preview.Kind "Image"}}
+          <a class="image-preview-link file-thumbnail" href="../files/{{.ID}}/preview" data-preview="Image" aria-label="View {{.Name}}"><span aria-hidden="true">Image</span><img src="../files/{{.ID}}/thumbnail" loading="lazy" decoding="async" width="80" height="80" alt=""></a>
+          {{else if thumbnailKind .Name .MIME}}
+          <button type="button" class="file-thumbnail" aria-label="Preview {{.Name}}"
+            {{if $preview.Kind}}data-preview="{{$preview.Kind}}" data-url="../files/{{.ID}}/preview"{{else}}data-thumbnail disabled{{end}}>
+            <span aria-hidden="true">{{or $preview.Kind (thumbnailKind .Name .MIME)}}</span>
+            <img src="../files/{{.ID}}/thumbnail" loading="lazy" decoding="async" width="80" height="80" alt="">
+          </button>
           {{else}}<div class="file-icon" aria-hidden="true">File</div>{{end}}
           <div class="file-info">
             <div class="file-name">{{.Name}}</div>
@@ -32,6 +39,9 @@
             </details>
           </div>
           <div class="file-actions">
+            {{if and $preview.Kind (ne $preview.Kind "Image")}}
+            <button type="button" class="file-preview" data-preview="{{$preview.Kind}}" data-url="../files/{{.ID}}/preview" aria-label="View {{.Name}}">View</button>
+            {{end}}
             <a class="button-link file-download" href="../files/{{.ID}}/content">Download</a>
           </div>
         </li>
@@ -41,10 +51,10 @@
       {{else}}<p>File exchange is disabled.</p>{{end}}
     </section>
   </main><footer>Shared files are bounded and expire automatically.</footer>
-  <dialog id="image-viewer" aria-labelledby="image-title">
-    <div class="image-toolbar"><h2 id="image-title"></h2><a id="image-download" class="button-link">Download</a><button id="image-close" type="button" autofocus>Close</button></div>
-    <p id="image-status" role="status">Loading image…</p>
-    <div id="image-stage"></div>
-    <p class="muted">Click the image to switch between fit and actual size.</p>
+  <dialog id="file-viewer" aria-labelledby="file-title">
+    <div class="file-toolbar"><h2 id="file-title"></h2><a id="file-download" class="button-link">Download</a><button id="file-close" type="button" autofocus>Close</button></div>
+    <p id="file-status" role="status"></p>
+    <div id="file-stage"></div>
+    <p class="muted" id="file-hint" hidden></p>
   </dialog>
 </body></html>

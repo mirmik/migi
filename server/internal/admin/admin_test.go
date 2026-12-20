@@ -79,13 +79,17 @@ func (f *fakeFileExchange) ShareFile(
 	return file, nil
 }
 
+type fakeFileReader struct{ *bytes.Reader }
+
+func (fakeFileReader) Close() error { return nil }
+
 func (f *fakeFileExchange) OpenSharedFile(
 	_ context.Context,
 	id string,
-) (SharedFile, io.ReadCloser, error) {
+) (SharedFile, io.ReadSeekCloser, error) {
 	for _, file := range f.files {
 		if file.ID == id {
-			return file, io.NopCloser(bytes.NewReader(f.content[id])), nil
+			return file, fakeFileReader{bytes.NewReader(f.content[id])}, nil
 		}
 	}
 	return SharedFile{}, nil, ErrFileNotFound

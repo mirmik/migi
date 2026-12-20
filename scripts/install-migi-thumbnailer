@@ -1,0 +1,20 @@
+#!/bin/sh
+# Install the optional renderer for the user service and default file store.
+set -eu
+umask 077
+cd "$(dirname "$0")/.."
+dest="$HOME/.local/libexec/migi/thumbnailer"
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+mkdir -p "$dest" "$units"
+if [ ! -x "$dest/venv/bin/python" ]; then
+    uv venv --python 3.13 "$dest/venv"
+fi
+uv pip install --python "$dest/venv/bin/python" -r server/thumbnailer/requirements.txt
+PLAYWRIGHT_SKIP_BROWSER_GC=1 PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" "$dest/venv/bin/playwright" install --only-shell chromium
+install -m 600 server/thumbnailer/thumbnailer.py server/thumbnailer/cad.py \
+    server/internal/admin/assets/glb.js server/internal/admin/assets/three-viewer.min.js \
+    server/internal/admin/assets/three-viewer.LICENSE.txt "$dest/"
+install -m 600 deploy/systemd/migi-thumbnailer.socket deploy/systemd/migi-thumbnailer.service "$units/"
+systemctl --user daemon-reload
+systemctl --user enable --now migi-thumbnailer.socket
+systemctl --user try-restart migi-thumbnailer.service

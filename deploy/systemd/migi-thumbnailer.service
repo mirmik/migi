@@ -1,0 +1,32 @@
+[Unit]
+Description=Migi on-demand file thumbnail renderer
+Requires=migi-thumbnailer.socket
+After=migi-thumbnailer.socket
+
+[Service]
+Type=exec
+UMask=0077
+WorkingDirectory=%S/migi/migi-files
+ExecStart=%h/.local/libexec/migi/thumbnailer/venv/bin/python -B %h/.local/libexec/migi/thumbnailer/thumbnailer.py
+Environment=OMP_NUM_THREADS=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=NODE_OPTIONS=--max-old-space-size=512
+Environment=XDG_CACHE_HOME=/tmp/cache
+Environment=PLAYWRIGHT_BROWSERS_PATH=%h/.cache/ms-playwright
+Nice=10
+CPUQuota=500%
+MemoryHigh=1536M
+MemoryMax=2G
+TasksMax=192
+TimeoutStopSec=5s
+OOMPolicy=kill
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/.local/libexec/migi/thumbnailer %h/.cache/ms-playwright %S/migi/migi-files
+BindReadOnlyPaths=-%h/.local/share/uv/python
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
