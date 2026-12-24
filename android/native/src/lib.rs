@@ -833,6 +833,21 @@ fn small_request_cancellable(
                       false, &mut |_| Ok(cancelled()))
 }
 
+fn check_response_size(method: &str, path: &str, size: usize) -> Result<(), AnyError> {
+    let limit = if (method == "GET" && path == "/v1/files")
+        || path.starts_with("/v1/chat")
+        || path.starts_with("/v1/reports/")
+    {
+        4 * 1024 * 1024
+    } else {
+        256 * 1024
+    };
+    if size > limit {
+        return Err("response is too large".into());
+    }
+    Ok(())
+}
+
 // None polls cancellation. A nonempty slice is a piece of a successful audio response.
 fn request_with_sink(
     endpoint: &str,
@@ -978,17 +993,7 @@ fn request_with_sink(
                                     }
                                     continue;
                                 }
-                                if response_body.len() + read
-                                    > if path.starts_with("/v1/chat")
-                                        || path.starts_with("/v1/reports/")
-                                    {
-                                        4 * 1024 * 1024
-                                    } else {
-                                        256 * 1024
-                                    }
-                                {
-                                    return Err("response is too large".into());
-                                }
+                                check_response_size(method, path, response_body.len() + read)?;
                                 response_body.extend_from_slice(&input[..read]);
                             }
                         }
@@ -1839,6 +1844,16 @@ mod tests {
     #[test]
     fn rejects_short_pin() {
         assert!(parse_pin("cafe").is_err());
+    }
+
+    #[test]
+    fn shared_file_list_accepts_large_inboxes_but_stays_bounded() {
+        // A live inbox with 861 files exceeded the default 256 KiB limit.
+        assert!(check_response_size("GET", "/v1/files", 266_060).is_ok());
+        assert!(check_response_size("GET", "/v1/files", 4 * 1024 * 1024).is_ok());
+        assert!(check_response_size("GET", "/v1/files", 4 * 1024 * 1024 + 1).is_err());
+        assert!(check_response_size("GET", "/v1/files/id", 256 * 1024 + 1).is_err());
+        assert!(check_response_size("POST", "/v1/files", 256 * 1024 + 1).is_err());
     }
 
     #[test]
