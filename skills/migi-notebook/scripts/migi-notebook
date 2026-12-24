@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Run the bundled notebook MCP server or one-shot CLI (Python 3.10+)."""
+from contextlib import suppress
+from pathlib import Path
+
 from _migi_notebook import main
 
 if __name__ == "__main__":
+    with suppress(OSError):
+        Path("/proc/self/comm").write_text("migi-notebook")
     raise SystemExit(main())

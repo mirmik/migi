@@ -5,6 +5,7 @@ import importlib.util
 import importlib.machinery
 import sys
 import json
+from contextlib import suppress
 from pathlib import Path
 from urllib.parse import quote
 
@@ -328,4 +329,6 @@ def main():
 
 
 if __name__ == '__main__':
+    with suppress(OSError):
+        Path("/proc/self/comm").write_text("migi-agent")
     main()
