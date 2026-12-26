@@ -142,6 +142,9 @@ func TestSharedFilePreviews(t *testing.T) {
 				return response
 			}
 			page := get("/admin/files/")
+			if strings.Contains(page.Header().Get("Content-Security-Policy"), "'wasm-unsafe-eval'") {
+				t.Fatal("WebAssembly should be allowed only inside the HTML preview")
+			}
 			if strings.Contains(page.Body.String(), "data-preview=") != (tc.kind != "") ||
 				(tc.kind != "" && !strings.Contains(page.Body.String(), `data-preview="`+tc.kind+`"`)) {
 				t.Fatalf("unexpected preview action: %s", page.Body)
@@ -163,6 +166,9 @@ func TestSharedFilePreviews(t *testing.T) {
 				!strings.HasPrefix(headers.Get("Content-Disposition"), "inline;") ||
 				!strings.Contains(csp, "sandbox") || preview.Body.String() != "sample" {
 				t.Fatalf("preview: %d %v %s", preview.Code, headers, preview.Body)
+			}
+			if strings.Contains(csp, "'wasm-unsafe-eval'") != (tc.kind == "HTML") || strings.Contains(csp, "'unsafe-eval'") {
+				t.Fatalf("unexpected script permissions for %s: %s", tc.kind, csp)
 			}
 			if tc.kind == "HTML" && (strings.Contains(csp, "allow-same-origin") ||
 				!strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "frame-ancestors 'self'") ||
@@ -231,7 +237,12 @@ func TestBrowserImagePreviewSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report := []byte(`<!doctype html><p>Документ</p><button onclick="this.textContent='OK'">Run</button>`)
+	report := []byte(`<!doctype html><p>Документ</p><button onclick="this.textContent='OK'">Run</button>
+		<output></output><script>
+		// A valid empty WebAssembly module, embedded like a presentation's decoder.
+		WebAssembly.instantiate(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0))
+			.then(() => document.querySelector('output').textContent = 'Wasm ready');
+		</script>`)
 	model := browserModelFixture("")
 	external := browserModelFixture(`,"images":[{"uri":"/external-texture.png"}]`)
 	handler.config.Files = &fakeFileExchange{

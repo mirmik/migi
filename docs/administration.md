@@ -49,8 +49,9 @@ Use **View** beside **Download** for these additional formats.
   with external buffers or textures are rejected. The browser loads Three.js
   from Migi only when a model is opened.
 - HTML and HTM documents open in a sandboxed frame with an opaque origin.
-  Inline JavaScript, styles and embedded images work. External resources,
-  network fetches, forms and access to the administration page are blocked.
+  Inline JavaScript and styles, embedded WebAssembly modules and embedded
+  images work. External resources, network fetches, forms and access to the
+  administration page are blocked.
 
 GLB and HTML previews are limited to 100 MiB. **Download** remains available
 for all files. Dismiss the viewer with **Close**, Escape or the backdrop.

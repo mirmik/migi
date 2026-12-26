@@ -110,6 +110,7 @@ with sync_playwright() as p:
     report_thumb.click()
     frame = page.frame_locator('#file-stage iframe')
     expect(frame.locator('p')).to_have_text('Документ')
+    expect(frame.locator('output')).to_have_text('Wasm ready')
     frame.locator('button').click()
     expect(frame.locator('button')).to_have_text('OK')
     assert frame.locator('body').evaluate("""() => {
