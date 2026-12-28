@@ -319,7 +319,7 @@ func TestHTTP3StreamsPersistedReplayPages(t *testing.T) {
 	token := pairTestDevice(t, broker, "phone-1")
 	var first events.Event
 	var want events.Event
-	for index := 0; index < events.ReplayBatchSize+1; index++ {
+	for index := 0; index < events.ReplayBatchSize+2; index++ {
 		var err error
 		want, err = broker.Publish(t.Context(), events.Input{
 			Kind:  "agent.completed",
@@ -380,14 +380,78 @@ func TestHTTP3StreamsPersistedReplayPages(t *testing.T) {
 		t.Fatalf("negotiated HTTP/%d, want HTTP/3", response.ProtoMajor)
 	}
 	decoder := json.NewDecoder(response.Body)
-	var got events.Event
-	for index := 0; index < events.ReplayBatchSize; index++ {
+	for id := first.ID + 1; id <= want.ID; id++ {
+		var got streamEvent
 		if err := decoder.Decode(&got); err != nil {
-			t.Fatalf("decode replay event %d: %v", index, err)
+			t.Fatalf("decode replay event %d: %v", id, err)
+		}
+		if got.ID != id || !got.Replay || got.Title != fmt.Sprintf("event-%d", id-first.ID) {
+			t.Fatalf("streamed event %#v, want replay of %d", got, id)
 		}
 	}
-	if got.ID != want.ID || got.Title != want.Title {
-		t.Fatalf("streamed event %#v, want %#v", got, want)
+	live, err := broker.Publish(t.Context(), events.Input{Kind: "test", Title: "live"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got streamEvent
+	if err := decoder.Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != live.ID || got.Replay {
+		t.Fatalf("streamed event %#v, want live event %d", got, live.ID)
+	}
+}
+
+type replayRecorder struct {
+	*httptest.ResponseRecorder
+	onFlush func()
+}
+
+func (r replayRecorder) Flush() {
+	r.ResponseRecorder.Flush()
+	r.onFlush()
+}
+
+func TestEventPublishedDuringReplayIsLiveOnNextPage(t *testing.T) {
+	broker := newTestBroker(t)
+	token := pairTestDevice(t, broker, "phone-1")
+	for i := 0; i < events.ReplayBatchSize; i++ {
+		if _, err := broker.Publish(t.Context(), events.Input{Kind: "test", Title: "history"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/events", nil)
+	req.ProtoMajor = 3
+	req.Header.Set("Authorization", "Bearer "+token)
+	recorder := httptest.NewRecorder()
+	sent := 0
+	w := replayRecorder{recorder, func() {
+		if recorder.Body.Len() == 0 {
+			return // Initial header flush.
+		}
+		sent++
+		if sent == 1 {
+			if _, err := broker.Publish(ctx, events.Input{Kind: "test", Title: "new"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if sent == events.ReplayBatchSize+1 {
+			cancel()
+		}
+	}}
+	newPublicMux(broker).ServeHTTP(w, req)
+	decoder := json.NewDecoder(recorder.Body)
+	for i := 0; i <= events.ReplayBatchSize; i++ {
+		var got streamEvent
+		if err := decoder.Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Replay != (i < events.ReplayBatchSize) || (i == events.ReplayBatchSize && got.Title != "new") {
+			t.Fatalf("unexpected delivery at index %d: %#v", i, got)
+		}
 	}
 }
 

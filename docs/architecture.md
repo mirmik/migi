@@ -73,10 +73,14 @@ to length-prefixed CBOR without changing transport semantics.
 The target semantic is at-least-once transport with idempotent handling:
 
 1. The server assigns a monotonically increasing event ID and persists it.
-2. The server sends all events newer than its durable per-device acknowledgement.
-3. The phone persists an ID after it has created the local notification.
-4. The phone acknowledges the processed cursor.
-5. Replayed IDs are ignored locally.
+2. At stream open the server reads the durable per-device acknowledgement and
+   the latest event ID in one snapshot. It sends all events after the acknowledgement,
+   marking those through the snapshot ID with `"replay":true` only on this stream.
+3. The phone applies each new ID to local state. Replayed events skip both audio
+   cues and system notifications. Events published during catch-up remain live,
+   even when included in a subsequent page. A missing replay flag means live.
+4. The phone persists and acknowledges the processed cursor.
+5. Duplicate IDs are ignored locally and acknowledged again.
 
 The server persists both the event journal and monotonic per-device
 acknowledgement cursors in SQLite. Live subscribers are buffered; when a client

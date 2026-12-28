@@ -137,7 +137,7 @@ type Journal interface {
 	Append(context.Context, Input) (Event, error)
 	After(context.Context, uint64, int) ([]Event, error)
 	Acknowledge(context.Context, string, uint64) error
-	Acknowledged(context.Context, string) (uint64, error)
+	StreamCursors(context.Context, string) (after, replayThrough uint64, err error)
 	CreatePairingCode(context.Context, []byte, time.Time) error
 	RedeemPairingCode(context.Context, []byte, string, string, []byte) error
 	AuthenticateDevice(context.Context, []byte) (string, error)

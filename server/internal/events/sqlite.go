@@ -763,20 +763,16 @@ ON CONFLICT(device_id) DO UPDATE SET
 	return nil
 }
 
-func (j *SQLiteJournal) Acknowledged(ctx context.Context, deviceID string) (uint64, error) {
-	var through uint64
-	err := j.db.QueryRowContext(
-		ctx,
-		`SELECT through_id FROM device_acks WHERE device_id = ?`,
-		deviceID,
-	).Scan(&through)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
+// StreamCursors reads the device ACK and the end of the journal in one snapshot.
+// Events published while the client catches up are live, even on a later page.
+func (j *SQLiteJournal) StreamCursors(ctx context.Context, deviceID string) (after, replayThrough uint64, err error) {
+	err = j.db.QueryRowContext(ctx, `SELECT
+    COALESCE((SELECT through_id FROM device_acks WHERE device_id = ?), 0),
+    COALESCE((SELECT MAX(id) FROM events), 0)`, deviceID).Scan(&after, &replayThrough)
 	if err != nil {
-		return 0, fmt.Errorf("read acknowledged cursor: %w", err)
+		return 0, 0, fmt.Errorf("read stream cursors: %w", err)
 	}
-	return through, nil
+	return after, replayThrough, nil
 }
 
 func (j *SQLiteJournal) Ping(ctx context.Context) error {

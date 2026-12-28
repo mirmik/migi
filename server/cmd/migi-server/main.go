@@ -722,6 +722,12 @@ func acknowledgeHandler(broker *events.Broker) http.HandlerFunc {
 	}
 }
 
+// Replay belongs to this delivery only. The same event can be live for another device.
+type streamEvent struct {
+	events.Event
+	Replay bool `json:"replay,omitempty"`
+}
+
 func streamHandler(broker *events.Broker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.ProtoMajor != 3 {
@@ -730,9 +736,9 @@ func streamHandler(broker *events.Broker) http.HandlerFunc {
 		}
 
 		device, _ := r.Context().Value(deviceContextKey{}).(authenticatedDevice)
-		after, err := broker.Acknowledged(r.Context(), device.ID)
+		after, replayThrough, err := broker.StreamCursors(r.Context(), device.ID)
 		if err != nil {
-			slog.Error("failed to read device acknowledgement", "device_id", device.ID, "error", err)
+			slog.Error("failed to read stream cursors", "device_id", device.ID, "error", err)
 			http.Error(w, "event journal is unavailable", http.StatusInternalServerError)
 			return
 		}
@@ -766,6 +772,7 @@ func streamHandler(broker *events.Broker) http.HandlerFunc {
 			"device_id", device.ID,
 			"remote_addr", r.RemoteAddr,
 			"after", after,
+			"replay_through", replayThrough,
 			"active_streams", broker.SubscriberCount(),
 		)
 		defer func() {
@@ -801,7 +808,8 @@ func streamHandler(broker *events.Broker) http.HandlerFunc {
 					disconnectErr = err
 					return
 				}
-				if err := writeLine(w, flusher, event); err != nil {
+				delivery := streamEvent{Event: event, Replay: event.ID <= replayThrough}
+				if err := writeLine(w, flusher, delivery); err != nil {
 					disconnectReason = "write failed"
 					disconnectErr = err
 					return

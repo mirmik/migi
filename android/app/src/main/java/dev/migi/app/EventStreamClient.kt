@@ -19,7 +19,13 @@ data class AgentEvent(
     val body: String,
     val createdAt: Instant,
     val artifact: ArtifactReference? = null,
-)
+    val replay: Boolean = false,
+) {
+    internal inline fun deliver(accept: (AgentEvent) -> Boolean, notify: (AgentEvent) -> Unit) {
+        // Replayed events still update local state before the client acknowledges them.
+        if (accept(this) && !replay) notify(this)
+    }
+}
 
 internal object NativeQuicClient {
     external fun reportSpeech(endpoint: String, certificatePin: String, credential: String, eventID: Long, part: Int, radio: String, callback: SpeechTransfer): String
@@ -227,6 +233,7 @@ class EventStreamClient(
                 title = json.getString("title"),
                 body = json.optString("body"),
                 createdAt = Instant.parse(json.getString("created_at")),
+                replay = json.optBoolean("replay", false),
                 artifact = json.optJSONObject("artifact")?.let {
                     ArtifactReference(
                         id = it.getString("id"),

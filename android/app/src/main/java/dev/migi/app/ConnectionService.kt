@@ -88,7 +88,7 @@ class ConnectionService : Service() {
                     certificatePin = certificatePin,
                     credential = credential,
                     onState = ::updateConnectionStatus,
-                    onEvent = ::showEvent,
+                    onEvent = { it.deliver(::acceptEvent, ::showEvent) },
                 ).also { it.start() }
             }.getOrElse {
                 updateConnectionStatus("Invalid endpoint: ${it.message}")
@@ -183,15 +183,38 @@ class ConnectionService : Service() {
         )
     }
 
+    private fun acceptEvent(event: AgentEvent): Boolean = when (event.kind) {
+        DocumentRepository.EVENT_KIND -> try {
+            DocumentRepository(this).accept(event)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "Rejected invalid document ${event.id}", e)
+            false
+        } catch (e: org.json.JSONException) {
+            Log.w(TAG, "Rejected malformed document ${event.id}", e)
+            false
+        }
+        PlaybackQueueCodec.VIDEO_EVENT_KIND -> VideoLibrary(this).accept(event)
+        PlaybackQueueCodec.EVENT_KIND -> when (PlaybackQueueRepository(this).accept(event)) {
+            PlaybackQueueRepository.Acceptance.NOT_TARGETED,
+            PlaybackQueueRepository.Acceptance.DUPLICATE -> false
+            PlaybackQueueRepository.Acceptance.INVALID -> {
+                Log.w(TAG, "Rejected invalid playback queue event ${event.id} from ${event.agent}")
+                false
+            }
+            PlaybackQueueRepository.Acceptance.STORED -> {
+                PlaybackService.replaceWhenReady(this, event.id)
+                true
+            }
+        }
+        PAGER_EVENT_KIND -> {
+            PagerRepository(this).accept(event)
+            event.body.isNotBlank()
+        }
+        else -> true
+    }
+
     private fun showEvent(event: AgentEvent) {
         if (event.kind == DocumentRepository.EVENT_KIND) {
-            try {
-                if (!DocumentRepository(this).accept(event)) return
-            } catch (e: IllegalArgumentException) {
-                Log.w(TAG, "Rejected invalid document ${event.id}", e); return
-            } catch (e: org.json.JSONException) {
-                Log.w(TAG, "Rejected malformed document ${event.id}", e); return
-            }
             val intent = Intent(this, DocumentsActivity::class.java).putExtra(DocumentsActivity.EXTRA_EVENT_ID, event.id)
             val pending = android.app.PendingIntent.getActivity(this, 3000, intent,
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
@@ -201,9 +224,7 @@ class ConnectionService : Service() {
             getSystemService(NotificationManager::class.java).notify(3000, notification)
             return
         }
-		if (event.kind == PlaybackQueueCodec.VIDEO_EVENT_KIND) {
-            val accepted = VideoLibrary(this).accept(event)
-            if (!accepted) return
+        if (event.kind == PlaybackQueueCodec.VIDEO_EVENT_KIND) {
             val intent = Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(MainActivity.EXTRA_OPEN_TAB, MainActivity.TAB_VIDEO)
@@ -216,17 +237,10 @@ class ConnectionService : Service() {
             return
         }
         if (event.kind == PlaybackQueueCodec.EVENT_KIND) {
-			showPlaybackQueue(event)
-			return
-		}
-		if (event.kind == PAGER_EVENT_KIND) {
-            PagerRepository(this).accept(event)
-			if (event.body.isBlank()) return
+            showPlaybackQueue()
+            return
         }
-        val cue = eventAudioPlayer.cueFor(event)
-        if (cue != null) {
-            eventAudioPlayer.play(cue, event.id)
-        }
+        eventAudioPlayer.play(event)
         val notification = Notification.Builder(this, EVENT_CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_more)
             .setContentTitle(event.title)
@@ -242,19 +256,8 @@ class ConnectionService : Service() {
         )
     }
 
-	private fun showPlaybackQueue(event: AgentEvent) {
-		val repository = PlaybackQueueRepository(this)
-		when (repository.accept(event)) {
-			PlaybackQueueRepository.Acceptance.NOT_TARGETED,
-			PlaybackQueueRepository.Acceptance.DUPLICATE -> return
-			PlaybackQueueRepository.Acceptance.INVALID -> {
-				Log.w(TAG, "Rejected invalid playback queue event ${event.id} from ${event.agent}")
-				return
-			}
-			PlaybackQueueRepository.Acceptance.STORED -> Unit
-		}
-		val queue = repository.current() ?: return
-		PlaybackService.replaceWhenReady(this, queue.eventID)
+	private fun showPlaybackQueue() {
+		val queue = PlaybackQueueRepository(this).current() ?: return
 		val notification = Notification.Builder(this, EVENT_CHANNEL)
 			.setSmallIcon(android.R.drawable.ic_media_play)
 			.setContentTitle(getString(R.string.playback_queue_ready, queue.name))

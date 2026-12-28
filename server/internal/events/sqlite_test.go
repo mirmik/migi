@@ -96,7 +96,7 @@ func TestNewPairingStartsAfterExistingEventHistory(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	through, err := journal.Acknowledged(ctx, "phone-history")
+	through, _, err := journal.StreamCursors(ctx, "phone-history")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestRepairingExistingDevicePreservesAcknowledgedCursor(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	through, err := journal.Acknowledged(ctx, "phone-repair")
+	through, _, err := journal.StreamCursors(ctx, "phone-repair")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func TestAcknowledgementNeverMovesBackward(t *testing.T) {
 	if err := journal.Acknowledge(ctx, "phone-1", first.ID); err != nil {
 		t.Fatal(err)
 	}
-	through, err := journal.Acknowledged(ctx, "phone-1")
+	through, _, err := journal.StreamCursors(ctx, "phone-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,11 +294,11 @@ func TestAcknowledgementCannotSkipFutureEvents(t *testing.T) {
 	if err := journal.Acknowledge(ctx, "phone-1", event.ID+1); !errors.Is(err, ErrInvalidAcknowledgement) {
 		t.Fatalf("future acknowledgement returned %v", err)
 	}
-	through, err := journal.Acknowledged(ctx, "phone-1")
+	through, end, err := journal.StreamCursors(ctx, "phone-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if through != 0 {
-		t.Fatalf("future acknowledgement persisted cursor %d", through)
+	if through != 0 || end != event.ID {
+		t.Fatalf("stream cursors = (%d, %d), want (0, %d)", through, end, event.ID)
 	}
 }
