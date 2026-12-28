@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -182,7 +183,7 @@ internal object ReportSpeech {
     }
 }
 
-@UnstableApi
+@OptIn(UnstableApi::class)
 class ReportSpeechService : MediaSessionService(), Player.Listener {
     internal companion object {
         var instance: ReportSpeechService? = null

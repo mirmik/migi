@@ -107,9 +107,7 @@ class GlbViewerActivity : Activity() {
             return
         }
         thread(name = "migi-glb-read") {
-            val result = runCatching {
-                GlbViewerPolicy.mapModel(file).also { GlbViewerPolicy.requireEmbeddedResources(file) }
-            }
+            val result = runCatching { GlbViewerPolicy.mapModel(file) }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 result.mapCatching(::showModel).onFailure { error ->
