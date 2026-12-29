@@ -1,35 +1,57 @@
 package dev.migi.app
 
+import android.content.Context
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
 import android.widget.LinearLayout
-import android.widget.ProgressBar
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.ViewGroup
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import android.widget.TextView
 
-internal class FileTransferProgress(private val host: LinearLayout, private val uploading: Boolean) : Runnable {
-    private val context = host.context
+internal class FileTransferProgress(
+    private val context: Context,
+    private val uploading: Boolean,
+    private val onFinish: (FileTransferProgress) -> Unit = {},
+) : Runnable {
     private val title = TextView(context).apply {
-        applyMigiText(14f)
+        applyMigiText(15f, weight = Typeface.BOLD)
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
     }
-    private val bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
-    private val details = TextView(context).apply { applyMigiText(13f, MigiPalette.muted) }
+    private val percentage = TextView(context).apply {
+        applyMigiText(14f, MigiPalette.primary, Typeface.BOLD)
+        setPaddingRelative(context.dp(10), 0, 0, 0)
+    }
+    private val bar = LinearProgressIndicator(context).apply {
+        trackThickness = context.dp(4)
+        trackCornerRadius = context.dp(2)
+        trackColor = MigiPalette.surfaceBright
+        setIndicatorColor(MigiPalette.primary)
+    }
+    private val details = TextView(context).apply { applyMigiText(12f, MigiPalette.muted) }
     private val row = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        addView(title)
-        addView(bar)
-        addView(details)
+        setPadding(0, context.dp(12), 0, 0)
+        if (uploading) addView(title)
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(percentage)
+        }, LinearLayout.LayoutParams(-1, -2))
+        addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(10) })
     }
     @Volatile private var name = ""
     @Volatile var prepared = 0L
     @Volatile private var total = 0L
     private var descriptor: ParcelFileDescriptor? = null
 
-    init {
-        host.addView(row)
-        row.post(this)
+    fun attachTo(host: LinearLayout) {
+        (row.parent as? ViewGroup)?.removeView(row)
+        host.addView(row, LinearLayout.LayoutParams(-1, -2))
+        run()
     }
 
     fun prepare(filename: String) {
@@ -54,30 +76,33 @@ internal class FileTransferProgress(private val host: LinearLayout, private val 
     // Native QUIC uses dup(), so both descriptors share the sequential file offset.
     // SEEK_CUR with zero displacement leaves it intact. Stop sampling before close.
     @Synchronized override fun run() {
+        row.removeCallbacks(this)
         val fd = descriptor
         val size = total
         title.text = name
         val bytes = fd?.let {
             runCatching { Os.lseek(it.fileDescriptor, 0L, OsConstants.SEEK_CUR) }.getOrNull()
         }
-        bar.isIndeterminate = bytes == null || bytes >= size
+        val percent = bytes?.takeIf { it < size }?.let { (it * 100 / size).toInt() }
+        percentage.text = percent?.let { "$it%" }.orEmpty()
+        bar.isIndeterminate = percent == null
         details.text = when {
             size == 0L -> context.getString(R.string.transfer_preparing, formatFileSize(prepared))
             fd == null -> context.getString(R.string.transfer_finishing)
             bytes == null -> context.getString(if (uploading) R.string.file_uploading else R.string.file_downloading)
             bytes >= size -> context.getString(if (uploading) R.string.transfer_waiting else R.string.transfer_finishing)
             else -> {
-                val percent = (bytes * 100 / size).toInt()
-                bar.progress = percent
+                bar.progress = requireNotNull(percent)
                 context.getString(if (uploading) R.string.transfer_upload else R.string.transfer_download,
-                    percent, formatFileSize(bytes), formatFileSize(size))
+                    formatFileSize(bytes), formatFileSize(size))
             }
         }
-        row.postDelayed(this, 200)
+        if (row.parent != null) row.postDelayed(this, 200)
     }
 
     fun finish() {
         row.removeCallbacks(this)
-        host.removeView(row)
+        (row.parent as? ViewGroup)?.removeView(row)
+        onFinish(this)
     }
 }
