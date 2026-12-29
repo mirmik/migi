@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     private lateinit var releaseList: LinearLayout
     private lateinit var fileList: FileExchangeList
     private lateinit var fileUploadStatus: TextView
+    private lateinit var fileUploads: LinearLayout
     private lateinit var playbackSummary: TextView
     private lateinit var playbackTracks: LinearLayout
     private lateinit var savedPlaylistList: LinearLayout
@@ -653,6 +654,8 @@ class MainActivity : Activity() {
                     visibility = View.GONE
                 }
                 addView(fileUploadStatus, matchWidth())
+                fileUploads = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+                addView(fileUploads, matchWidth())
             }, matchWidth())
             addGap(26)
         }
@@ -1458,14 +1461,18 @@ class MainActivity : Activity() {
                     updateStatus(R.string.file_share_invalid)
                     return
                 }
+                val transfer = fileList.downloads.start(file, FileDownloads.Action.SAVE) ?: return
                 updateStatus(R.string.file_downloading)
                 thread(name = "migi-file-download") {
-                    val result = runCatching { FileExchangeClient(this).download(file, destination) }
+                    val result = runCatching { FileExchangeClient(applicationContext, transfer).download(file, destination) }
                     runOnUiThread {
-                        updateStatus(result.fold(
+                        if (isFinishing || isDestroyed || !transfer.finish()) return@runOnUiThread
+                        val message = result.fold(
                             onSuccess = { getString(R.string.file_downloaded, file.name) },
                             onFailure = { getString(R.string.file_transfer_failed, it.message ?: "unknown error") },
-                        ))
+                        )
+                        updateStatus(message)
+                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -1518,10 +1525,11 @@ class MainActivity : Activity() {
     }
 
     private fun openFile(file: SharedFile, preview: FilePreview) {
+        val transfer = fileList.downloads.start(file, FileDownloads.Action.OPEN) ?: return
         updateStatus(preview.openingLabel)
         thread(name = "migi-viewer-download") {
             val result = runCatching {
-                val client = FileExchangeClient(applicationContext)
+                val client = FileExchangeClient(applicationContext, transfer)
                 when (preview) {
                     FilePreview.GLB -> client.downloadGlbForViewing(file)
                     FilePreview.PDF -> client.downloadPdfForViewing(file)
@@ -1531,7 +1539,7 @@ class MainActivity : Activity() {
                 }
             }
             runOnUiThread {
-                if (isFinishing || isDestroyed || !fileList.finishOpening(file)) {
+                if (isFinishing || isDestroyed || !transfer.finish()) {
                     result.getOrNull()?.delete()
                     return@runOnUiThread
                 }
@@ -1556,6 +1564,8 @@ class MainActivity : Activity() {
 
     private fun handleSharedFileIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND && intent?.action != Intent.ACTION_SEND_MULTIPLE) return
+        showTab(TAB_FILES)
+        fileList.scrollToPosition(0)
         val uris = sharedFileUris(intent)
         if (uris.isEmpty()) {
             updateFileUploadStatus(getString(R.string.file_share_invalid))
@@ -1581,33 +1591,42 @@ class MainActivity : Activity() {
     }
 
     private fun uploadSharedFiles(uris: List<Uri>) {
-        updateFileUploadStatus(getString(R.string.file_uploading))
+        updateStatus(R.string.file_uploading)
+        fileUploadStatus.visibility = View.GONE
+        val progress = FileUploadProgress(this)
+        fileUploads.addView(progress.view, matchWidth())
         thread(name = "migi-file-upload") {
-            val client = FileExchangeClient(applicationContext)
-            var uploaded = 0
-            var firstError: String? = null
-            for ((index, uri) in uris.withIndex()) {
-                if (uris.size > 1) runOnUiThread {
-                    updateFileUploadStatus(getString(R.string.files_uploading, index + 1, uris.size))
-                }
-                val result = runCatching { client.upload(uri) }
-                if (result.isSuccess) uploaded++
-                else if (firstError == null) firstError = result.exceptionOrNull()?.message ?: "unknown error"
-                if (uris.size == 1) runOnUiThread {
-                    updateFileUploadStatus(result.fold(
-                        onSuccess = { getString(R.string.file_uploaded, it.name) },
-                        onFailure = { getString(R.string.file_transfer_failed, it.message ?: "unknown error") },
-                    ))
+            fun updateProgress(update: FileUploadProgress.() -> Unit) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && progress.view.parent === fileUploads) progress.update()
                 }
             }
-            val completed = uploaded
-            val error = firstError
-            runOnUiThread {
-                if (uris.size > 1) updateFileUploadStatus(
-                    if (error == null) getString(R.string.files_uploaded, completed)
-                    else getString(R.string.files_upload_failed, completed, uris.size, error),
-                )
-                if (completed > 0) refreshFiles()
+            val client = FileExchangeClient(applicationContext) { percent -> updateProgress { show(percent) } }
+            var uploaded = 0
+            var uploadedName: String? = null
+            var firstError: String? = null
+            for ((index, uri) in uris.withIndex()) {
+                val result = runCatching {
+                    client.upload(uri) { name ->
+                        updateProgress { prepare(name, index + 1, uris.size) }
+                    }
+                }
+                result.onSuccess {
+                    uploaded++
+                    uploadedName = it.name
+                }.onFailure {
+                    if (firstError == null) firstError = it.message ?: "unknown error"
+                }
+            }
+            updateProgress {
+                fileUploads.removeView(progress.view)
+                updateFileUploadStatus(when {
+                    uris.size == 1 && firstError == null -> getString(R.string.file_uploaded, uploadedName)
+                    uris.size == 1 -> getString(R.string.file_transfer_failed, firstError)
+                    firstError == null -> getString(R.string.files_uploaded, uploaded)
+                    else -> getString(R.string.files_upload_failed, uploaded, uris.size, firstError)
+                })
+                if (uploaded > 0) refreshFiles()
             }
         }
     }
@@ -1872,6 +1891,9 @@ class MainActivity : Activity() {
                     endpoint.setText(invitation.endpoint)
                     certificatePin.setText(invitation.pin)
                     fileList.reset()
+                    fileUploads.removeAllViews()
+                    fileUploadStatus.visibility = View.GONE
+                    pendingDownload = null
                     refreshFiles()
                     refreshSavedPlaylists()
                     startForegroundService(
@@ -1989,6 +2011,7 @@ class MainActivity : Activity() {
         private const val REQUEST_CHOOSE_PHOTO = 22
         private const val STATE_SELECTED_TAB = "selected_tab"
         private const val TAB_STATUS = 0
+        private const val TAB_FILES = 2
         private const val PLAYBACK_SEEK_MAX = 1_000
         private const val NAV_HOME = 10_001
         private const val NAV_MUSIC = 10_002

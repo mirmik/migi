@@ -49,7 +49,13 @@ internal class FileExchangeList(
 ) : RecyclerView(context), AutoCloseable {
     private val thumbnails = FileThumbnailLoader(context)
     private var pageVisible = false
-    private val opening = mutableSetOf<SharedFile>()
+    val downloads = FileDownloads(context.mainExecutor) { fileId, action ->
+        // Update just the visible buttons. Rebinding whole rows also reloads thumbnails.
+        for (index in 0 until childCount) {
+            val row = getChildViewHolder(getChildAt(index)) as? FileRow ?: continue
+            if (row.file.id == fileId) row.bindActions(action)
+        }
+    }
     private val expiry = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault())
     private val status = TextView(context).apply {
         applyMigiText(14f, MigiPalette.muted)
@@ -61,7 +67,11 @@ internal class FileExchangeList(
     private val rows = object : ListAdapter<SharedFile, FileRow>(FileDiff) {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = FileRow()
         override fun onBindViewHolder(holder: FileRow, position: Int) = holder.bind(getItem(position))
-        override fun onViewAttachedToWindow(holder: FileRow) = holder.attachThumbnail()
+        override fun onViewAttachedToWindow(holder: FileRow) {
+            // Cached holders can reappear without another onBindViewHolder.
+            holder.bindActions()
+            holder.attachThumbnail()
+        }
         override fun onViewDetachedFromWindow(holder: FileRow) = thumbnails.unbind(holder.thumbnail)
     }
 
@@ -94,19 +104,11 @@ internal class FileExchangeList(
     }
 
     fun reset() {
-        opening.clear()
+        downloads.reset()
         rows.submitList(null)
         status.setText(R.string.files_loading)
         status.visibility = VISIBLE
         scrollToPosition(0)
-    }
-
-    // Completion belongs to the file, even if its old button now represents another row.
-    fun finishOpening(file: SharedFile): Boolean {
-        if (!opening.remove(file)) return false
-        val index = rows.currentList.indexOf(file)
-        if (index >= 0) rows.notifyItemChanged(index)
-        return true
     }
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
@@ -122,10 +124,14 @@ internal class FileExchangeList(
         thumbnails.setActive(pageVisible && state != SCROLL_STATE_SETTLING)
     }
 
-    override fun close() = thumbnails.close()
+    override fun close() {
+        downloads.reset()
+        thumbnails.close()
+    }
 
     private inner class FileRow : ViewHolder(LinearLayout(context)) {
-        private lateinit var file: SharedFile
+        lateinit var file: SharedFile
+            private set
         private var preview: FilePreview? = null
         val thumbnail = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -139,8 +145,8 @@ internal class FileExchangeList(
             setTextIsSelectable(true)
         }
         private val details = TextView(context).apply { applyMigiText(12f, MigiPalette.muted) }
-        private val viewButton = context.materialActionButton(R.string.open_image_file, primary = false)
-        private val saveButton = context.materialActionButton(R.string.save_file, primary = true)
+        private val viewButton = context.fileActionButton(R.string.open_image_file, primary = false)
+        private val saveButton = context.fileActionButton(R.string.save_file, primary = true)
 
         init {
             val content = (itemView as LinearLayout).apply {
@@ -166,11 +172,7 @@ internal class FileExchangeList(
             thumbnail.setOnClickListener { if (viewButton.isEnabled) viewButton.performClick() }
             viewButton.setOnClickListener {
                 val kind = preview ?: return@setOnClickListener
-                if (opening.add(file)) {
-                    viewButton.isEnabled = false
-                    viewButton.setText(kind.openingLabel)
-                    open(file, kind)
-                }
+                open(file, kind)
             }
         }
 
@@ -190,11 +192,17 @@ internal class FileExchangeList(
                 summary.text = context.getString(R.string.file_summary, file.name, size, file.source, file.expiresAt.toString())
             }
             viewButton.visibility = if (kind == null) GONE else VISIBLE
-            if (kind != null) {
-                viewButton.isEnabled = file !in opening
-                viewButton.setText(if (viewButton.isEnabled) kind.label else kind.openingLabel)
-            }
+            bindActions()
             if (itemView.isAttachedToWindow) attachThumbnail()
+        }
+
+        fun bindActions(action: FileDownloads.Action? = null) {
+            if (action == null || action == FileDownloads.Action.OPEN) {
+                preview?.let { viewButton.bindDownload(it.label, downloads.percent(file, FileDownloads.Action.OPEN)) }
+            }
+            if (action == null || action == FileDownloads.Action.SAVE) {
+                saveButton.bindDownload(R.string.save_file, downloads.percent(file, FileDownloads.Action.SAVE))
+            }
         }
 
         fun attachThumbnail() {
