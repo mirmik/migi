@@ -49,7 +49,6 @@ internal class FileExchangeList(
 ) : RecyclerView(context), AutoCloseable {
     private val thumbnails = FileThumbnailLoader(context)
     private var pageVisible = false
-    private val downloads = mutableMapOf<String, MutableList<FileTransferProgress>>()
     private val opening = mutableSetOf<SharedFile>()
     private val expiry = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault())
     private val status = TextView(context).apply {
@@ -82,17 +81,6 @@ internal class FileExchangeList(
         adapter = ConcatAdapter(form, rows)
     }
 
-    fun startDownload(file: SharedFile): FileTransferProgress {
-        val progress = FileTransferProgress(context, uploading = false) { finished ->
-            val active = downloads[file.id]
-            if (active != null && active.remove(finished) && active.isEmpty()) downloads.remove(file.id)
-        }
-        downloads.getOrPut(file.id) { mutableListOf() }.add(progress)
-        val index = rows.currentList.indexOfFirst { it.id == file.id }
-        if (index >= 0) rows.notifyItemChanged(index)
-        return progress
-    }
-
     fun submit(files: List<SharedFile>) {
         thumbnails.retryFailed()
         status.visibility = if (files.isEmpty()) VISIBLE else GONE
@@ -107,7 +95,6 @@ internal class FileExchangeList(
 
     fun reset() {
         opening.clear()
-        downloads.clear()
         rows.submitList(null)
         status.setText(R.string.files_loading)
         status.visibility = VISIBLE
@@ -152,7 +139,6 @@ internal class FileExchangeList(
             setTextIsSelectable(true)
         }
         private val details = TextView(context).apply { applyMigiText(12f, MigiPalette.muted) }
-        private val transfers = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         private val viewButton = context.materialActionButton(R.string.open_image_file, primary = false)
         private val saveButton = context.materialActionButton(R.string.save_file, primary = true)
 
@@ -172,7 +158,6 @@ internal class FileExchangeList(
                 addView(summary, LinearLayout.LayoutParams(0, -2, 1f))
             }, LinearLayout.LayoutParams(-1, -2))
             content.addView(details, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(10) })
-            content.addView(transfers, LinearLayout.LayoutParams(-1, -2))
             content.addView(LinearLayout(context).apply {
                 addView(viewButton, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = context.dp(10) })
                 addView(saveButton, LinearLayout.LayoutParams(0, -2, 1f))
@@ -191,8 +176,6 @@ internal class FileExchangeList(
 
         fun bind(item: SharedFile) {
             file = item
-            transfers.removeAllViews()
-            downloads[file.id]?.forEach { it.attachTo(transfers) }
             val kind = FilePreview.forFile(item)
             preview = kind
             val image = kind == FilePreview.IMAGE

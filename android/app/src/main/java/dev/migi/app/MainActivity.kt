@@ -61,7 +61,6 @@ class MainActivity : Activity() {
     private lateinit var reportFeed: ReportFeed
     private lateinit var releaseList: LinearLayout
     private lateinit var fileList: FileExchangeList
-    private lateinit var transfers: LinearLayout
     private lateinit var fileUploadStatus: TextView
     private lateinit var playbackSummary: TextView
     private lateinit var playbackTracks: LinearLayout
@@ -654,8 +653,6 @@ class MainActivity : Activity() {
                     visibility = View.GONE
                 }
                 addView(fileUploadStatus, matchWidth())
-                transfers = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
-                addView(transfers, matchWidth())
             }, matchWidth())
             addGap(26)
         }
@@ -1462,11 +1459,9 @@ class MainActivity : Activity() {
                     return
                 }
                 updateStatus(R.string.file_downloading)
-                val progress = fileList.startDownload(file)
                 thread(name = "migi-file-download") {
-                    val result = runCatching { FileExchangeClient(this, progress).download(file, destination) }
+                    val result = runCatching { FileExchangeClient(this).download(file, destination) }
                     runOnUiThread {
-                        progress.finish()
                         updateStatus(result.fold(
                             onSuccess = { getString(R.string.file_downloaded, file.name) },
                             onFailure = { getString(R.string.file_transfer_failed, it.message ?: "unknown error") },
@@ -1524,10 +1519,9 @@ class MainActivity : Activity() {
 
     private fun openFile(file: SharedFile, preview: FilePreview) {
         updateStatus(preview.openingLabel)
-        val progress = fileList.startDownload(file)
         thread(name = "migi-viewer-download") {
             val result = runCatching {
-                val client = FileExchangeClient(applicationContext, progress)
+                val client = FileExchangeClient(applicationContext)
                 when (preview) {
                     FilePreview.GLB -> client.downloadGlbForViewing(file)
                     FilePreview.PDF -> client.downloadPdfForViewing(file)
@@ -1537,7 +1531,6 @@ class MainActivity : Activity() {
                 }
             }
             runOnUiThread {
-                progress.finish()
                 if (isFinishing || isDestroyed || !fileList.finishOpening(file)) {
                     result.getOrNull()?.delete()
                     return@runOnUiThread
@@ -1589,9 +1582,8 @@ class MainActivity : Activity() {
 
     private fun uploadSharedFiles(uris: List<Uri>) {
         updateFileUploadStatus(getString(R.string.file_uploading))
-        val progress = FileTransferProgress(this, uploading = true).apply { attachTo(transfers) }
         thread(name = "migi-file-upload") {
-            val client = FileExchangeClient(applicationContext, progress)
+            val client = FileExchangeClient(applicationContext)
             var uploaded = 0
             var firstError: String? = null
             for ((index, uri) in uris.withIndex()) {
@@ -1611,7 +1603,6 @@ class MainActivity : Activity() {
             val completed = uploaded
             val error = firstError
             runOnUiThread {
-                progress.finish()
                 if (uris.size > 1) updateFileUploadStatus(
                     if (error == null) getString(R.string.files_uploaded, completed)
                     else getString(R.string.files_upload_failed, completed, uris.size, error),

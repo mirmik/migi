@@ -21,7 +21,7 @@ data class SharedFile(
     val expiresAt: Instant,
 )
 
-internal class FileExchangeClient(private val context: Context, private val progress: FileTransferProgress? = null) {
+internal class FileExchangeClient(private val context: Context) {
     private val preferences = context.getSharedPreferences(MainActivity.PREFERENCES, Context.MODE_PRIVATE)
 
     fun list(): List<SharedFile> {
@@ -40,7 +40,6 @@ internal class FileExchangeClient(private val context: Context, private val prog
     fun upload(uri: Uri): SharedFile {
         val config = config()
         val name = displayName(uri)
-        progress?.prepare(name)
         val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
         val directory = File(context.cacheDir, "file-uploads").apply {
             check(mkdirs() || isDirectory) { "Failed to create upload cache" }
@@ -58,7 +57,6 @@ internal class FileExchangeClient(private val context: Context, private val prog
                         total += read
                         require(total <= MAX_FILE_BYTES) { "File exceeds ${MAX_FILE_BYTES / (1024 * 1024)} MiB" }
                         output.write(buffer, 0, read)
-                        progress?.prepared = total
                     }
                     output.fd.sync()
                 }
@@ -68,17 +66,15 @@ internal class FileExchangeClient(private val context: Context, private val prog
                 return parseFile(
                     JSONObject(
                         checkResponse(
-                            withProgress(name, descriptor, temporary.length()) {
-                                NativeQuicClient.uploadSharedFile(
-                                    config.endpoint,
-                                    config.pin,
-                                    config.credential,
-                                    name,
-                                    mime,
-                                    descriptor.fd,
-                                    temporary.length(),
-                                )
-                            },
+                            NativeQuicClient.uploadSharedFile(
+                                config.endpoint,
+                                config.pin,
+                                config.credential,
+                                name,
+                                mime,
+                                descriptor.fd,
+                                temporary.length(),
+                            ),
                         ),
                     ),
                 )
@@ -231,16 +227,14 @@ internal class FileExchangeClient(private val context: Context, private val prog
                 ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_TRUNCATE,
             ).use { descriptor ->
                 val verified = JSONObject(checkResponse(
-                    withProgress(file.name, descriptor, file.size) {
-                        NativeQuicClient.downloadSharedFile(
-                            config.endpoint,
-                            config.pin,
-                            config.credential,
-                            file.id,
-                            descriptor.fd,
-                            maxBytes,
-                        )
-                    },
+                    NativeQuicClient.downloadSharedFile(
+                        config.endpoint,
+                        config.pin,
+                        config.credential,
+                        file.id,
+                        descriptor.fd,
+                        maxBytes,
+                    ),
                 ))
                 require(verified.getLong("bytes") == file.size) { "Downloaded size differs from metadata" }
                 require(verified.getString("sha256").equals(file.sha256, ignoreCase = true)) {
@@ -254,9 +248,6 @@ internal class FileExchangeClient(private val context: Context, private val prog
             throw error
         }
     }
-
-    private fun withProgress(name: String, fd: ParcelFileDescriptor, size: Long, block: () -> String): String =
-        progress?.transfer(name, fd, size, block) ?: block()
 
     private fun config(): Config {
         val endpoint = preferences.getString(MainActivity.KEY_ENDPOINT, null)
