@@ -110,8 +110,14 @@
     <string name="close_image_viewer">Close</string>
     <string name="file_uploading">Uploading file over pinned QUIC…</string>
     <string name="file_downloading">Downloading and verifying file…</string>
+    <string name="download_percent">%1$d%%</string>
+    <string name="upload_percent">↑ %1$d%%</string>
+    <string name="file_action_progress">%1$s, %2$s</string>
+    <string name="transfer_preparing">Preparing…</string>
+    <string name="transfer_finishing">Finishing…</string>
+    <string name="transfer_confirming">Confirming…</string>
     <string name="file_uploaded">Uploaded: %1$s</string>
-    <string name="files_uploading">Uploading %1$d of %2$d…</string>
+    <string name="files_uploading">%1$d of %2$d · %3$s</string>
     <string name="files_uploaded">Uploaded files: %1$d</string>
     <string name="files_upload_failed">Uploaded %1$d of %2$d. Transfer failed: %3$s</string>
     <string name="file_downloaded">Saved: %1$s</string>

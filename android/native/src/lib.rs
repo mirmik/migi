@@ -348,6 +348,7 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_uploadSharedFile(
     mime: JString,
     file_descriptor: jint,
     size: jlong,
+    progress: JObject,
 ) -> jstring {
     upload_file(
         env,
@@ -360,6 +361,7 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_uploadSharedFile(
         file_descriptor,
         size,
         "/v1/files",
+        progress,
     )
 }
 
@@ -386,6 +388,7 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_uploadVoiceFile(
         file_descriptor,
         size,
         "/v1/voice",
+        JObject::null(),
     )
 }
 
@@ -400,6 +403,7 @@ fn upload_file(
     file_descriptor: jint,
     size: jlong,
     path: &str,
+    progress: JObject,
 ) -> jstring {
     let result = (|| -> Result<String, AnyError> {
         let endpoint: String = env.get_string(&endpoint)?.into();
@@ -421,6 +425,7 @@ fn upload_file(
             return Err(io::Error::last_os_error().into());
         }
         let mut source = unsafe { File::from_raw_fd(duplicated) };
+        let mut notify = file_progress(&mut env, &progress, size as u64);
         upload_request(
             &endpoint,
             &expected_pin,
@@ -430,8 +435,12 @@ fn upload_file(
             &mut source,
             size as u64,
             path,
+            &mut notify,
         )
     })();
+    if env.exception_check().unwrap_or(true) {
+        return std::ptr::null_mut();
+    }
     let response = match result {
         Ok(body) => body,
         Err(error) => format!("MIGI_ERROR:{error}"),
@@ -452,6 +461,7 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_downloadSharedFile(
     file_descriptor: jint,
     max_bytes: jlong,
     thumbnail: jni::sys::jboolean,
+    progress: JObject,
 ) -> jstring {
     let result = (|| -> Result<String, AnyError> {
         let endpoint: String = env.get_string(&endpoint)?.into();
@@ -471,15 +481,20 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_downloadSharedFile(
             return Err(io::Error::last_os_error().into());
         }
         let mut destination = unsafe { File::from_raw_fd(duplicated) };
-        download_request(
+        let mut notify = file_progress(&mut env, &progress, max_bytes as u64);
+        download_request_cancellable(
             &endpoint,
             &expected_pin,
             &credential,
             &format!("/v1/files/{file_id}/{}", if thumbnail != 0 { "thumbnail" } else { "content" }),
             &mut destination,
             max_bytes as u64,
+            &mut notify,
         )
     })();
+    if env.exception_check().unwrap_or(true) {
+        return std::ptr::null_mut();
+    }
     let response = match result {
         Ok(body) => body,
         Err(error) => format!("MIGI_ERROR:{error}"),
@@ -1034,6 +1049,46 @@ fn request_with_sink(
     })
 }
 
+// The request loop can run once per packet. Cross JNI only for a new percentage,
+// at most ten times a second, plus the transition to verification/confirmation.
+struct FileProgress {
+    size: u64,
+    last: jint,
+    next: Instant,
+}
+
+impl FileProgress {
+    fn update(&mut self, bytes: u64, now: Instant) -> Option<jint> {
+        if bytes < self.size && now < self.next {
+            return None;
+        }
+        let percent = (u128::from(bytes.min(self.size)) * 100 / u128::from(self.size)) as jint;
+        if percent <= self.last {
+            return None;
+        }
+        self.last = percent;
+        self.next = now + Duration::from_millis(100);
+        Some(percent)
+    }
+}
+
+fn file_progress<'a>(
+    env: &'a mut JNIEnv,
+    listener: &'a JObject,
+    size: u64,
+) -> impl FnMut(u64) -> bool + 'a {
+    let mut progress = FileProgress { size, last: 0, next: Instant::now() };
+    move |bytes| {
+        if listener.is_null() {
+            return false;
+        }
+        let Some(percent) = progress.update(bytes, Instant::now()) else {
+            return false;
+        };
+        env.call_method(listener, "accept", "(I)V", &[JValue::Int(percent)]).is_err()
+    }
+}
+
 fn upload_request(
     endpoint: &str,
     expected_pin: &[u8; 32],
@@ -1043,6 +1098,7 @@ fn upload_request(
     source: &mut File,
     size: u64,
     path: &str,
+    on_transfer: &mut dyn FnMut(u64) -> bool,
 ) -> Result<String, AnyError> {
     let url = Url::parse(endpoint)?;
     if url.scheme() != "https" {
@@ -1156,6 +1212,9 @@ fn upload_request(
                         Ok(written) => {
                             pending_offset += written;
                             sent += written as u64;
+                            if on_transfer(sent) {
+                                return Err(invalid("upload progress callback failed"));
+                            }
                         }
                         Err(quiche::h3::Error::Done) => {}
                         Err(error) => return Err(format!("HTTP/3 upload failed: {error:?}").into()),
@@ -2057,6 +2116,34 @@ pub extern "system" fn Java_dev_migi_app_NativeQuicClient_reportSpeech(
     env.new_string(response)
         .map(JString::into_raw)
         .unwrap_or(std::ptr::null_mut())
+}
+
+#[cfg(test)]
+mod file_progress_tests {
+    use super::*;
+
+    #[test]
+    fn skips_duplicate_percentages_and_bursts_but_always_reports_the_last_byte() {
+        let now = Instant::now();
+        let mut progress = FileProgress { size: 1000, last: 0, next: now };
+        assert_eq!(progress.update(0, now), None);
+        assert_eq!(progress.update(15, now), Some(1));
+        assert_eq!(progress.update(200, now), None);
+        let later = now + Duration::from_millis(100);
+        assert_eq!(progress.update(200, later), Some(20));
+        assert_eq!(progress.update(209, later + Duration::from_secs(1)), None);
+        assert_eq!(progress.update(999, later + Duration::from_secs(1)), Some(99));
+        assert_eq!(progress.update(1000, later + Duration::from_secs(1)), Some(100));
+        assert_eq!(progress.update(1000, later + Duration::from_secs(2)), None);
+    }
+
+    #[test]
+    fn computes_percentages_without_overflow_or_early_completion() {
+        let now = Instant::now();
+        let mut progress = FileProgress { size: i64::MAX as u64, last: 0, next: now };
+        assert_eq!(progress.update(progress.size - 1, now), Some(99));
+        assert_eq!(progress.update(progress.size, now), Some(100));
+    }
 }
 
 #[cfg(test)]
