@@ -108,6 +108,11 @@
     <string name="image_viewer_failed">Cannot open image: %1$s</string>
     <string name="image_viewer_hint">Pinch to zoom, drag to move, double tap to reset or zoom.</string>
     <string name="close_image_viewer">Close</string>
+    <string name="transfer_preparing">Preparing · %1$s</string>
+    <string name="transfer_upload">Uploading · %1$d%% · %2$s / %3$s</string>
+    <string name="transfer_download">Downloading · %1$d%% · %2$s / %3$s</string>
+    <string name="transfer_waiting">Waiting for server confirmation…</string>
+    <string name="transfer_finishing">Finishing transfer…</string>
     <string name="file_uploading">Uploading file over pinned QUIC…</string>
     <string name="file_downloading">Downloading and verifying file…</string>
     <string name="file_uploaded">Uploaded: %1$s</string>
