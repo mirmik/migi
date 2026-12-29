@@ -62,7 +62,6 @@ class MainActivity : Activity() {
     private lateinit var releaseList: LinearLayout
     private lateinit var fileList: FileExchangeList
     private lateinit var fileUploadStatus: TextView
-    private lateinit var fileUploads: LinearLayout
     private lateinit var playbackSummary: TextView
     private lateinit var playbackTracks: LinearLayout
     private lateinit var savedPlaylistList: LinearLayout
@@ -654,8 +653,6 @@ class MainActivity : Activity() {
                     visibility = View.GONE
                 }
                 addView(fileUploadStatus, matchWidth())
-                fileUploads = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
-                addView(fileUploads, matchWidth())
             }, matchWidth())
             addGap(26)
         }
@@ -1461,18 +1458,14 @@ class MainActivity : Activity() {
                     updateStatus(R.string.file_share_invalid)
                     return
                 }
-                val transfer = fileList.downloads.start(file, FileDownloads.Action.SAVE) ?: return
                 updateStatus(R.string.file_downloading)
                 thread(name = "migi-file-download") {
-                    val result = runCatching { FileExchangeClient(applicationContext, transfer).download(file, destination) }
+                    val result = runCatching { FileExchangeClient(this).download(file, destination) }
                     runOnUiThread {
-                        if (isFinishing || isDestroyed || !transfer.finish()) return@runOnUiThread
-                        val message = result.fold(
+                        updateStatus(result.fold(
                             onSuccess = { getString(R.string.file_downloaded, file.name) },
                             onFailure = { getString(R.string.file_transfer_failed, it.message ?: "unknown error") },
-                        )
-                        updateStatus(message)
-                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                        ))
                     }
                 }
             }
@@ -1525,11 +1518,10 @@ class MainActivity : Activity() {
     }
 
     private fun openFile(file: SharedFile, preview: FilePreview) {
-        val transfer = fileList.downloads.start(file, FileDownloads.Action.OPEN) ?: return
         updateStatus(preview.openingLabel)
         thread(name = "migi-viewer-download") {
             val result = runCatching {
-                val client = FileExchangeClient(applicationContext, transfer)
+                val client = FileExchangeClient(applicationContext)
                 when (preview) {
                     FilePreview.GLB -> client.downloadGlbForViewing(file)
                     FilePreview.PDF -> client.downloadPdfForViewing(file)
@@ -1539,7 +1531,7 @@ class MainActivity : Activity() {
                 }
             }
             runOnUiThread {
-                if (isFinishing || isDestroyed || !transfer.finish()) {
+                if (isFinishing || isDestroyed || !fileList.finishOpening(file)) {
                     result.getOrNull()?.delete()
                     return@runOnUiThread
                 }
@@ -1589,40 +1581,33 @@ class MainActivity : Activity() {
     }
 
     private fun uploadSharedFiles(uris: List<Uri>) {
-        updateStatus(R.string.file_uploading)
-        fileUploadStatus.visibility = View.GONE
-        val progress = FileUploadProgress(this)
-        fileUploads.addView(progress.view, matchWidth())
+        updateFileUploadStatus(getString(R.string.file_uploading))
         thread(name = "migi-file-upload") {
-            val client = FileExchangeClient(applicationContext) { percent ->
-                runOnUiThread { if (!isDestroyed) progress.show(percent) }
-            }
+            val client = FileExchangeClient(applicationContext)
             var uploaded = 0
-            var uploadedName: String? = null
             var firstError: String? = null
             for ((index, uri) in uris.withIndex()) {
-                val result = runCatching {
-                    client.upload(uri) { name ->
-                        runOnUiThread { if (!isDestroyed) progress.prepare(name, index + 1, uris.size) }
-                    }
+                if (uris.size > 1) runOnUiThread {
+                    updateFileUploadStatus(getString(R.string.files_uploading, index + 1, uris.size))
                 }
-                result.onSuccess {
-                    uploaded++
-                    uploadedName = it.name
-                }.onFailure {
-                    if (firstError == null) firstError = it.message ?: "unknown error"
+                val result = runCatching { client.upload(uri) }
+                if (result.isSuccess) uploaded++
+                else if (firstError == null) firstError = result.exceptionOrNull()?.message ?: "unknown error"
+                if (uris.size == 1) runOnUiThread {
+                    updateFileUploadStatus(result.fold(
+                        onSuccess = { getString(R.string.file_uploaded, it.name) },
+                        onFailure = { getString(R.string.file_transfer_failed, it.message ?: "unknown error") },
+                    ))
                 }
             }
+            val completed = uploaded
+            val error = firstError
             runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                fileUploads.removeView(progress.view)
-                updateFileUploadStatus(when {
-                    uris.size == 1 && firstError == null -> getString(R.string.file_uploaded, uploadedName)
-                    uris.size == 1 -> getString(R.string.file_transfer_failed, firstError)
-                    firstError == null -> getString(R.string.files_uploaded, uploaded)
-                    else -> getString(R.string.files_upload_failed, uploaded, uris.size, firstError)
-                })
-                if (uploaded > 0) refreshFiles()
+                if (uris.size > 1) updateFileUploadStatus(
+                    if (error == null) getString(R.string.files_uploaded, completed)
+                    else getString(R.string.files_upload_failed, completed, uris.size, error),
+                )
+                if (completed > 0) refreshFiles()
             }
         }
     }

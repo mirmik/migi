@@ -49,13 +49,7 @@ internal class FileExchangeList(
 ) : RecyclerView(context), AutoCloseable {
     private val thumbnails = FileThumbnailLoader(context)
     private var pageVisible = false
-    val downloads = FileDownloads(context.mainExecutor) { fileId, action ->
-        // Update just the visible buttons. Rebinding whole rows also reloads thumbnails.
-        for (index in 0 until childCount) {
-            val row = getChildViewHolder(getChildAt(index)) as? FileRow ?: continue
-            if (row.file.id == fileId) row.bindActions(action)
-        }
-    }
+    private val opening = mutableSetOf<SharedFile>()
     private val expiry = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault())
     private val status = TextView(context).apply {
         applyMigiText(14f, MigiPalette.muted)
@@ -67,11 +61,7 @@ internal class FileExchangeList(
     private val rows = object : ListAdapter<SharedFile, FileRow>(FileDiff) {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = FileRow()
         override fun onBindViewHolder(holder: FileRow, position: Int) = holder.bind(getItem(position))
-        override fun onViewAttachedToWindow(holder: FileRow) {
-            // Cached holders can reappear without another onBindViewHolder.
-            holder.bindActions()
-            holder.attachThumbnail()
-        }
+        override fun onViewAttachedToWindow(holder: FileRow) = holder.attachThumbnail()
         override fun onViewDetachedFromWindow(holder: FileRow) = thumbnails.unbind(holder.thumbnail)
     }
 
@@ -104,11 +94,19 @@ internal class FileExchangeList(
     }
 
     fun reset() {
-        downloads.reset()
+        opening.clear()
         rows.submitList(null)
         status.setText(R.string.files_loading)
         status.visibility = VISIBLE
         scrollToPosition(0)
+    }
+
+    // Completion belongs to the file, even if its old button now represents another row.
+    fun finishOpening(file: SharedFile): Boolean {
+        if (!opening.remove(file)) return false
+        val index = rows.currentList.indexOf(file)
+        if (index >= 0) rows.notifyItemChanged(index)
+        return true
     }
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
@@ -124,14 +122,10 @@ internal class FileExchangeList(
         thumbnails.setActive(pageVisible && state != SCROLL_STATE_SETTLING)
     }
 
-    override fun close() {
-        downloads.reset()
-        thumbnails.close()
-    }
+    override fun close() = thumbnails.close()
 
     private inner class FileRow : ViewHolder(LinearLayout(context)) {
-        lateinit var file: SharedFile
-            private set
+        private lateinit var file: SharedFile
         private var preview: FilePreview? = null
         val thumbnail = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -145,8 +139,8 @@ internal class FileExchangeList(
             setTextIsSelectable(true)
         }
         private val details = TextView(context).apply { applyMigiText(12f, MigiPalette.muted) }
-        private val viewButton = FileActionButton(context, primary = false)
-        private val saveButton = FileActionButton(context, primary = true)
+        private val viewButton = context.materialActionButton(R.string.open_image_file, primary = false)
+        private val saveButton = context.materialActionButton(R.string.save_file, primary = true)
 
         init {
             val content = (itemView as LinearLayout).apply {
@@ -165,14 +159,18 @@ internal class FileExchangeList(
             }, LinearLayout.LayoutParams(-1, -2))
             content.addView(details, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(10) })
             content.addView(LinearLayout(context).apply {
-                addView(viewButton.view, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = context.dp(10) })
-                addView(saveButton.view, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(viewButton, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = context.dp(10) })
+                addView(saveButton, LinearLayout.LayoutParams(0, -2, 1f))
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(14) })
-            saveButton.button.setOnClickListener { save(file) }
-            thumbnail.setOnClickListener { if (viewButton.button.isEnabled) viewButton.button.performClick() }
-            viewButton.button.setOnClickListener {
+            saveButton.setOnClickListener { save(file) }
+            thumbnail.setOnClickListener { if (viewButton.isEnabled) viewButton.performClick() }
+            viewButton.setOnClickListener {
                 val kind = preview ?: return@setOnClickListener
-                open(file, kind)
+                if (opening.add(file)) {
+                    viewButton.isEnabled = false
+                    viewButton.setText(kind.openingLabel)
+                    open(file, kind)
+                }
             }
         }
 
@@ -191,18 +189,12 @@ internal class FileExchangeList(
             } else {
                 summary.text = context.getString(R.string.file_summary, file.name, size, file.source, file.expiresAt.toString())
             }
-            viewButton.view.visibility = if (kind == null) GONE else VISIBLE
-            bindActions()
+            viewButton.visibility = if (kind == null) GONE else VISIBLE
+            if (kind != null) {
+                viewButton.isEnabled = file !in opening
+                viewButton.setText(if (viewButton.isEnabled) kind.label else kind.openingLabel)
+            }
             if (itemView.isAttachedToWindow) attachThumbnail()
-        }
-
-        fun bindActions(action: FileDownloads.Action? = null) {
-            if (action == null || action == FileDownloads.Action.OPEN) {
-                preview?.let { viewButton.bind(it.label, downloads.percent(file, FileDownloads.Action.OPEN)) }
-            }
-            if (action == null || action == FileDownloads.Action.SAVE) {
-                saveButton.bind(R.string.save_file, downloads.percent(file, FileDownloads.Action.SAVE))
-            }
         }
 
         fun attachThumbnail() {

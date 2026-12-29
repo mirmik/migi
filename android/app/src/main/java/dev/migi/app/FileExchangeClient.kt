@@ -7,7 +7,6 @@ import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileOutputStream
 import java.time.Instant
-import java.util.function.IntConsumer
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -22,7 +21,7 @@ data class SharedFile(
     val expiresAt: Instant,
 )
 
-internal class FileExchangeClient(private val context: Context, private val progress: IntConsumer? = null) {
+internal class FileExchangeClient(private val context: Context) {
     private val preferences = context.getSharedPreferences(MainActivity.PREFERENCES, Context.MODE_PRIVATE)
 
     fun list(): List<SharedFile> {
@@ -38,10 +37,9 @@ internal class FileExchangeClient(private val context: Context, private val prog
         )
     }
 
-    fun upload(uri: Uri, onPreparing: (String) -> Unit): SharedFile {
+    fun upload(uri: Uri): SharedFile {
         val config = config()
         val name = displayName(uri)
-        onPreparing(name)
         val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
         val directory = File(context.cacheDir, "file-uploads").apply {
             check(mkdirs() || isDirectory) { "Failed to create upload cache" }
@@ -65,7 +63,6 @@ internal class FileExchangeClient(private val context: Context, private val prog
             }
             require(temporary.length() > 0) { "Cannot share an empty file" }
             ParcelFileDescriptor.open(temporary, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-                progress?.accept(0)
                 return parseFile(
                     JSONObject(
                         checkResponse(
@@ -77,7 +74,6 @@ internal class FileExchangeClient(private val context: Context, private val prog
                                 mime,
                                 descriptor.fd,
                                 temporary.length(),
-                                progress,
                             ),
                         ),
                     ),
@@ -237,10 +233,7 @@ internal class FileExchangeClient(private val context: Context, private val prog
                         config.credential,
                         file.id,
                         descriptor.fd,
-                        // The viewer limit was checked above. This file's exact size
-                        // is both the transfer limit and the progress denominator.
-                        file.size,
-                        progress = progress,
+                        maxBytes,
                     ),
                 ))
                 require(verified.getLong("bytes") == file.size) { "Downloaded size differs from metadata" }

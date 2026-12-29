@@ -6,7 +6,6 @@ import android.util.Log
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
-import java.util.function.IntConsumer
 import java.time.Instant
 import kotlin.math.min
 import kotlin.random.Random
@@ -110,7 +109,6 @@ internal object NativeQuicClient {
         mime: String,
         fileDescriptor: Int,
         size: Long,
-        progress: IntConsumer?,
     ): String
 
     external fun downloadSharedFile(
@@ -121,7 +119,6 @@ internal object NativeQuicClient {
         fileDescriptor: Int,
         maxBytes: Long,
         thumbnail: Boolean = false,
-        progress: IntConsumer? = null,
     ): String
 
     external fun downloadMediaChunk(endpoint: String, certificatePin: String, credential: String,
